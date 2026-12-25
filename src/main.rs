@@ -21,33 +21,50 @@ pub struct TrayHandles {
 }
 
 #[cfg(windows)]
-fn show_native_window_by_title(title: &str) {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-
+fn show_main_window_by_pid() {
     #[link(name = "user32")]
     extern "system" {
-        fn FindWindowW(lpClassName: *const u16, lpWindowName: *const u16) -> isize;
+        fn EnumWindows(lpEnumFunc: unsafe extern "system" fn(isize, isize) -> i32, lParam: isize) -> i32;
+        fn GetWindowThreadProcessId(hWnd: isize, lpdwProcessId: *mut u32) -> u32;
+        fn GetWindowTextW(hWnd: isize, lpString: *mut u16, nMaxCount: i32) -> i32;
         fn ShowWindow(hWnd: isize, nCmdShow: i32) -> i32;
         fn SetForegroundWindow(hWnd: isize) -> i32;
     }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcessId() -> u32;
+    }
 
-    const SW_RESTORE: i32 = 9;
     const SW_SHOW: i32 = 5;
+    const SW_RESTORE: i32 = 9;
 
-    let wide: Vec<u16> = OsStr::new(title).encode_wide().chain(Some(0)).collect();
-    unsafe {
-        let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
-        if hwnd != 0 {
-            ShowWindow(hwnd, SW_SHOW);
-            ShowWindow(hwnd, SW_RESTORE);
-            SetForegroundWindow(hwnd);
+    unsafe extern "system" fn enum_cb(hwnd: isize, target_pid: isize) -> i32 {
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == target_pid as u32 {
+            let mut buf = [0u16; 256];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 {
+                let title = String::from_utf16_lossy(&buf[..len as usize]);
+                if title.contains("RustIDM Pro") {
+                    ShowWindow(hwnd, SW_SHOW);
+                    ShowWindow(hwnd, SW_RESTORE);
+                    SetForegroundWindow(hwnd);
+                    return 0;
+                }
+            }
         }
+        1
+    }
+
+    unsafe {
+        let pid = GetCurrentProcessId();
+        EnumWindows(enum_cb, pid as isize);
     }
 }
 
 #[cfg(not(windows))]
-fn show_native_window_by_title(_title: &str) {}
+fn show_main_window_by_pid() {}
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -93,37 +110,6 @@ fn main() -> eframe::Result<()> {
         height: 64,
     };
 
-    let tray_menu = Menu::new();
-    let show_item = MenuItem::new("Show RustIDM Pro", true, None);
-    let toggle_item = MenuItem::new("Auto-Capture: ON (Click to Toggle)", true, None);
-    let quit_item = MenuItem::new("Quit RustIDM Pro", true, None);
-    let _ = tray_menu.append_items(&[
-        &show_item,
-        &toggle_item,
-        &PredefinedMenuItem::separator(),
-        &quit_item,
-    ]);
-
-    let tray_img = TrayIconImage::from_rgba(icon::generate_icon_rgba(32), 32, 32)
-        .expect("Failed to create tray icon");
-    let tray = TrayIconBuilder::new()
-        .with_menu(Box::new(tray_menu))
-        .with_tooltip("RustIDM Pro — Running in Background")
-        .with_icon(tray_img)
-        .build()
-        .ok();
-
-    let show_id = show_item.id().clone();
-    let toggle_capture_id = toggle_item.id().clone();
-    let quit_id = quit_item.id().clone();
-
-    let tray_handles = tray.map(|t| TrayHandles {
-        _tray: t,
-        show_id: show_id.clone(),
-        toggle_capture_id: toggle_capture_id.clone(),
-        quit_id: quit_id.clone(),
-    });
-
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1120.0, 730.0])
@@ -140,47 +126,90 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             ui::apply_figma_theme(&cc.egui_ctx);
 
-            // Handle tray events reliably even when the window is hidden in the tray
-            let ctx_waker = cc.egui_ctx.clone();
-            let show_waker = show_window_flag.clone();
-            let vis_waker = is_visible_flag.clone();
-            let cap_waker = auto_capture_enabled.clone();
+            // Create TrayIcon inside eframe's main UI thread so Win32 message loop pumps its events
+            let tray_menu = Menu::new();
+            let show_item = MenuItem::new("Show RustIDM Pro", true, None);
+            let toggle_item = MenuItem::new("Toggle Auto-Capture", true, None);
+            let quit_item = MenuItem::new("Quit RustIDM Pro", true, None);
+            let _ = tray_menu.append_items(&[
+                &show_item,
+                &toggle_item,
+                &PredefinedMenuItem::separator(),
+                &quit_item,
+            ]);
+
+            let tray_img = TrayIconImage::from_rgba(icon::generate_icon_rgba(32), 32, 32)
+                .expect("Failed to create tray icon");
+            let tray = TrayIconBuilder::new()
+                .with_menu(Box::new(tray_menu))
+                .with_tooltip("RustIDM Pro — Running in Background")
+                .with_icon(tray_img)
+                .build()
+                .ok();
+
+            let show_id = show_item.id().clone();
+            let toggle_capture_id = toggle_item.id().clone();
+            let quit_id = quit_item.id().clone();
+
+            let tray_handles = tray.map(|t| TrayHandles {
+                _tray: t,
+                show_id: show_id.clone(),
+                toggle_capture_id: toggle_capture_id.clone(),
+                quit_id: quit_id.clone(),
+            });
+
+            // Synchronous Win32 event handlers: work immediately even when window is hidden!
+            let ctx_menu = cc.egui_ctx.clone();
+            let vis_menu = is_visible_flag.clone();
+            let cap_menu = auto_capture_enabled.clone();
+            MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+                if ev.id == show_id {
+                    vis_menu.store(true, Ordering::Relaxed);
+                    show_main_window_by_pid();
+                    ctx_menu.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(true));
+                    ctx_menu.send_viewport_cmd(eframe::egui::ViewportCommand::Focus);
+                    ctx_menu.request_repaint();
+                } else if ev.id == toggle_capture_id {
+                    let next = !cap_menu.load(Ordering::Relaxed);
+                    cap_menu.store(next, Ordering::Relaxed);
+                    ctx_menu.request_repaint();
+                } else if ev.id == quit_id {
+                    std::process::exit(0);
+                }
+            }));
+
+            let ctx_tray = cc.egui_ctx.clone();
+            let vis_tray = is_visible_flag.clone();
+            TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    ..
+                }
+                | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                } = ev
+                {
+                    vis_tray.store(true, Ordering::Relaxed);
+                    show_main_window_by_pid();
+                    ctx_tray.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(true));
+                    ctx_tray.send_viewport_cmd(eframe::egui::ViewportCommand::Focus);
+                    ctx_tray.request_repaint();
+                }
+            }));
+
+            // Watch /show HTTP endpoint flag
+            let ctx_show = cc.egui_ctx.clone();
+            let vis_show = is_visible_flag.clone();
+            let show_flag = show_window_flag.clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_millis(120));
-
-                let mut need_show = show_waker.swap(false, Ordering::Relaxed);
-                while let Ok(ev) = MenuEvent::receiver().try_recv() {
-                    if ev.id == show_id {
-                        need_show = true;
-                    } else if ev.id == toggle_capture_id {
-                        let next = !cap_waker.load(Ordering::Relaxed);
-                        cap_waker.store(next, Ordering::Relaxed);
-                        ctx_waker.request_repaint();
-                    } else if ev.id == quit_id {
-                        std::process::exit(0);
-                    }
-                }
-
-                while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        ..
-                    }
-                    | TrayIconEvent::DoubleClick {
-                        button: MouseButton::Left,
-                        ..
-                    } = ev
-                    {
-                        need_show = true;
-                    }
-                }
-
-                if need_show {
-                    vis_waker.store(true, Ordering::Relaxed);
-                    show_native_window_by_title(WINDOW_TITLE);
-                    ctx_waker.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(true));
-                    ctx_waker.send_viewport_cmd(eframe::egui::ViewportCommand::Focus);
-                    ctx_waker.request_repaint();
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if show_flag.swap(false, Ordering::Relaxed) {
+                    vis_show.store(true, Ordering::Relaxed);
+                    show_main_window_by_pid();
+                    ctx_show.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(true));
+                    ctx_show.send_viewport_cmd(eframe::egui::ViewportCommand::Focus);
+                    ctx_show.request_repaint();
                 }
             });
 

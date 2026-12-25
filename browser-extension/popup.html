@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body {
+      width: 260px;
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f111a;
+      color: #f1f5f9;
+    }
+    h3 { margin: 0 0 6px; font-size: 16px; color: #38bdf8; }
+    p { margin: 0 0 12px; font-size: 12px; color: #94a3b8; }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: #1a1f2e;
+      border: 1px solid #303850;
+      border-radius: 8px;
+      margin-bottom: 10px;
+    }
+    .status { font-size: 12px; padding: 8px 10px; border-radius: 6px; background: #141824; }
+    .ok { color: #10b981; }
+    .off { color: #f59e0b; }
+  </style>
+</head>
+<body>
+  <h3>RustIDM Pro</h3>
+  <p>Automatic Browser Download Catcher</p>
+  <div class="row">
+    <span>Intercept Downloads</span>
+    <input type="checkbox" id="toggle" checked />
+  </div>
+  <div id="status" class="status">Checking RustIDM...</div>
+  <script src="popup.js"></script>
+</body>
+</html>

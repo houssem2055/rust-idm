@@ -1,0 +1,81 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="RustIDM Pro"
+           Manufacturer="RustIDM"
+           Version="0.1.0"
+           UpgradeCode="7E9B4C12-8A3D-4F55-91C2-4D3E2A1B6F80"
+           Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon" SourceFile="..\assets\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="RustIDM Pro">
+        <Directory Id="EXTFOLDER" Name="browser-extension" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="RustIDM Pro" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="MainFeature" Title="RustIDM Pro" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentRef Id="ApplicationShortcuts" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="StartupRegistry" />
+    </Feature>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExe" Guid="A1B2C3D4-1111-2222-3333-444455556601">
+        <File Id="RustIdmExe" Source="..\target\release\rust-idm.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CliExe" Guid="A1B2C3D4-1111-2222-3333-444455556602">
+        <File Id="RustIdmCliExe" Source="..\target\release\rust-idm-cli.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="McpExe" Guid="A1B2C3D4-1111-2222-3333-444455556603">
+        <File Id="RustIdmMcpExe" Source="..\target\release\rust-idm-mcp.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="ExtFiles" Directory="EXTFOLDER" Guid="A1B2C3D4-1111-2222-3333-444455556604">
+        <File Source="..\browser-extension\manifest.json" />
+        <File Source="..\browser-extension\background.js" />
+        <File Source="..\browser-extension\popup.html" />
+        <File Source="..\browser-extension\popup.js" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="ApplicationShortcuts" Directory="ApplicationProgramsFolder" Guid="A1B2C3D4-1111-2222-3333-444455556605">
+      <Shortcut Id="StartMenuShortcut"
+                Name="RustIDM Pro"
+                Description="Multi-Threaded Download Manager"
+                Target="[INSTALLFOLDER]rust-idm.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon" />
+      <RemoveFolder Id="CleanStartMenuFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\RustIDMPro" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="A1B2C3D4-1111-2222-3333-444455556606">
+      <Shortcut Id="DesktopShortcutId"
+                Name="RustIDM Pro"
+                Description="Multi-Threaded Download Manager"
+                Target="[INSTALLFOLDER]rust-idm.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon" />
+      <RegistryValue Root="HKCU" Key="Software\RustIDMPro" Name="desktop_shortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="StartupRegistry" Directory="INSTALLFOLDER" Guid="A1B2C3D4-1111-2222-3333-444455556607">
+      <RegistryValue Root="HKCU"
+                     Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                     Name="RustIDMPro"
+                     Type="string"
+                     Value="&quot;[INSTALLFOLDER]rust-idm.exe&quot; --background"
+                     KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>

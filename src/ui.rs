@@ -1,0 +1,1142 @@
+use rust_idm::engine::DownloadManager;
+use rust_idm::models::{format_bytes, format_eta, format_speed, DownloadItem, DownloadStatus};
+use rust_idm::server::LISTEN_PORT;
+use crate::TrayHandles;
+use eframe::egui;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tray_icon::menu::MenuEvent;
+use tray_icon::{MouseButton, TrayIconEvent};
+
+// Figma Design System Color Tokens
+const BG_APP: egui::Color32 = egui::Color32::from_rgb(15, 17, 26);
+const BG_SIDEBAR: egui::Color32 = egui::Color32::from_rgb(20, 24, 36);
+const BG_SURFACE: egui::Color32 = egui::Color32::from_rgb(26, 31, 46);
+const BG_CARD: egui::Color32 = egui::Color32::from_rgb(32, 38, 56);
+const BORDER_SUBTLE: egui::Color32 = egui::Color32::from_rgb(48, 56, 80);
+const ACCENT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(59, 130, 246);
+const ACCENT_CYAN: egui::Color32 = egui::Color32::from_rgb(34, 211, 238);
+const STATUS_SUCCESS: egui::Color32 = egui::Color32::from_rgb(16, 185, 129);
+const STATUS_WARNING: egui::Color32 = egui::Color32::from_rgb(245, 158, 11);
+const STATUS_ERROR: egui::Color32 = egui::Color32::from_rgb(239, 68, 68);
+const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(241, 245, 249);
+const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(148, 163, 184);
+
+const DOWNLOADABLE_EXTS: &[&str] = &[
+    ".zip", ".rar", ".7z", ".tar", ".gz", ".xz", ".bz2", ".exe", ".msi", ".iso", ".img", ".dmg",
+    ".apk", ".mp4", ".mkv", ".avi", ".mov", ".webm", ".mp3", ".flac", ".wav", ".pdf", ".bin",
+];
+
+pub fn apply_figma_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = BG_APP;
+    visuals.window_fill = BG_SIDEBAR;
+    visuals.extreme_bg_color = BG_SURFACE;
+    visuals.faint_bg_color = BG_CARD;
+
+    visuals.widgets.noninteractive.bg_fill = BG_SURFACE;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER_SUBTLE);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.noninteractive.rounding = egui::Rounding::same(8.0);
+
+    visuals.widgets.inactive.bg_fill = BG_SURFACE;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER_SUBTLE);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.inactive.rounding = egui::Rounding::same(8.0);
+
+    visuals.widgets.hovered.bg_fill = BG_CARD;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT_PRIMARY);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.hovered.rounding = egui::Rounding::same(8.0);
+
+    visuals.widgets.active.bg_fill = ACCENT_PRIMARY;
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.widgets.active.rounding = egui::Rounding::same(8.0);
+
+    visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(59, 130, 246, 70);
+    visuals.selection.stroke = egui::Stroke::new(1.0, ACCENT_PRIMARY);
+
+    ctx.set_visuals(visuals);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CategoryFilter {
+    All,
+    Downloading,
+    Paused,
+    Completed,
+    Errors,
+}
+
+pub struct RustIdmApp {
+    manager: DownloadManager,
+    auto_capture_enabled: Arc<AtomicBool>,
+    server_online: Arc<AtomicBool>,
+    show_window_flag: Arc<AtomicBool>,
+    tray_handles: Option<TrayHandles>,
+    minimize_to_tray: bool,
+    run_on_startup: bool,
+    allow_exit: bool,
+    is_visible: bool,
+    selected_id: Option<String>,
+    filter: CategoryFilter,
+    search_query: String,
+
+    // Clipboard Monitor
+    clipboard: Option<arboard::Clipboard>,
+    clipboard_monitor: bool,
+    last_clipboard: String,
+    last_clip_check: Instant,
+    clipboard_banner_url: Option<String>,
+    protocol_status: Option<String>,
+
+    // Add URL modal state
+    show_add_modal: bool,
+    new_url: String,
+    new_filename: String,
+    new_save_dir: PathBuf,
+    new_threads: usize,
+    url_error: Option<String>,
+
+    // Delete confirmation
+    confirm_delete_id: Option<String>,
+    delete_disk_file: bool,
+}
+
+impl RustIdmApp {
+    pub fn new(
+        manager: DownloadManager,
+        auto_capture_enabled: Arc<AtomicBool>,
+        server_online: Arc<AtomicBool>,
+        show_window_flag: Arc<AtomicBool>,
+        tray_handles: Option<TrayHandles>,
+        is_visible: bool,
+    ) -> Self {
+        let default_dir = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
+        let mut clipboard = arboard::Clipboard::new().ok();
+        let initial_clip = clipboard
+            .as_mut()
+            .and_then(|cb| cb.get_text().ok())
+            .unwrap_or_default();
+        Self {
+            manager,
+            auto_capture_enabled,
+            server_online,
+            show_window_flag,
+            tray_handles,
+            minimize_to_tray: true,
+            run_on_startup: is_startup_enabled(),
+            allow_exit: false,
+            is_visible,
+            selected_id: None,
+            filter: CategoryFilter::All,
+            search_query: String::new(),
+            clipboard,
+            clipboard_monitor: true,
+            last_clipboard: initial_clip,
+            last_clip_check: Instant::now(),
+            clipboard_banner_url: None,
+            protocol_status: None,
+            show_add_modal: false,
+            new_url: String::new(),
+            new_filename: String::new(),
+            new_save_dir: default_dir,
+            new_threads: 8,
+            url_error: None,
+            confirm_delete_id: None,
+            delete_disk_file: false,
+        }
+    }
+
+    fn handle_tray_and_close(&mut self, ctx: &egui::Context) {
+        if self.show_window_flag.swap(false, Ordering::Relaxed) {
+            self.is_visible = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+
+        if let Some(handles) = &self.tray_handles {
+            while let Ok(ev) = MenuEvent::receiver().try_recv() {
+                if ev.id == handles.show_id {
+                    self.is_visible = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                } else if ev.id == handles.toggle_capture_id {
+                    let cur = self.auto_capture_enabled.load(Ordering::Relaxed);
+                    self.auto_capture_enabled.store(!cur, Ordering::Relaxed);
+                } else if ev.id == handles.quit_id {
+                    self.allow_exit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+
+            while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    ..
+                }
+                | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                } = ev
+                {
+                    self.is_visible = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+            }
+        }
+
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit && self.minimize_to_tray
+        {
+            self.is_visible = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+    }
+
+    fn poll_clipboard(&mut self) {
+        if !self.clipboard_monitor || !self.is_visible {
+            return;
+        }
+        if self.last_clip_check.elapsed() < Duration::from_millis(1500) {
+            return;
+        }
+        self.last_clip_check = Instant::now();
+
+        if let Some(cb) = self.clipboard.as_mut() {
+            if let Ok(text) = cb.get_text() {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() && trimmed != self.last_clipboard {
+                    self.last_clipboard = trimmed.to_string();
+                    if is_downloadable_url(trimmed) {
+                        self.clipboard_banner_url = Some(trimmed.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    fn filtered_items<'a>(&self, items: &'a [DownloadItem]) -> Vec<&'a DownloadItem> {
+        let q = self.search_query.trim().to_lowercase();
+        items
+            .iter()
+            .filter(|it| match self.filter {
+                CategoryFilter::All => true,
+                CategoryFilter::Downloading => {
+                    matches!(it.status, DownloadStatus::Downloading | DownloadStatus::Queued)
+                }
+                CategoryFilter::Paused => it.status == DownloadStatus::Paused,
+                CategoryFilter::Completed => it.status == DownloadStatus::Completed,
+                CategoryFilter::Errors => matches!(it.status, DownloadStatus::Error(_)),
+            })
+            .filter(|it| {
+                q.is_empty()
+                    || it.filename.to_lowercase().contains(&q)
+                    || it.url.to_lowercase().contains(&q)
+            })
+            .collect()
+    }
+}
+
+impl eframe::App for RustIdmApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_tray_and_close(ctx);
+        self.poll_clipboard();
+
+        let items_snapshot = self.manager.items.blocking_read().clone();
+        let any_active = items_snapshot
+            .iter()
+            .any(|i| matches!(i.status, DownloadStatus::Downloading | DownloadStatus::Queued));
+
+        if any_active {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        } else if self.is_visible && self.clipboard_monitor {
+            ctx.request_repaint_after(Duration::from_millis(1500));
+        }
+
+        let selected_item = self
+            .selected_id
+            .as_ref()
+            .and_then(|id| items_snapshot.iter().find(|i| &i.id == id))
+            .cloned();
+
+        // Top Toolbar (Figma Design)
+        egui::TopBottomPanel::top("toolbar")
+            .frame(
+                egui::Frame::none()
+                    .fill(BG_SIDEBAR)
+                    .inner_margin(egui::Margin::symmetric(16.0, 10.0))
+                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let add_btn = egui::Button::new(
+                        egui::RichText::new("+ Add URL")
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(ACCENT_PRIMARY)
+                    .rounding(8.0);
+                    if ui.add_sized([104.0, 32.0], add_btn).clicked() {
+                        self.show_add_modal = true;
+                        self.url_error = None;
+                    }
+
+                    ui.add_space(4.0);
+
+                    let can_resume = selected_item.as_ref().is_some_and(|i| {
+                        matches!(
+                            i.status,
+                            DownloadStatus::Paused | DownloadStatus::Error(_) | DownloadStatus::Queued
+                        )
+                    });
+                    let can_pause = selected_item
+                        .as_ref()
+                        .is_some_and(|i| i.status == DownloadStatus::Downloading);
+                    let has_sel = selected_item.is_some();
+
+                    if ui
+                        .add_enabled(can_resume, egui::Button::new("▶ Resume").min_size([84.0, 32.0].into()))
+                        .clicked()
+                    {
+                        if let Some(it) = &selected_item {
+                            self.manager.start_download(it.id.clone());
+                        }
+                    }
+
+                    if ui
+                        .add_enabled(can_pause, egui::Button::new("⏸ Pause").min_size([80.0, 32.0].into()))
+                        .clicked()
+                    {
+                        if let Some(it) = &selected_item {
+                            self.manager.pause_download(&it.id);
+                        }
+                    }
+
+                    if ui
+                        .add_enabled(has_sel, egui::Button::new("🗑 Delete").min_size([80.0, 32.0].into()))
+                        .clicked()
+                    {
+                        if let Some(it) = &selected_item {
+                            self.confirm_delete_id = Some(it.id.clone());
+                            self.delete_disk_file = false;
+                        }
+                    }
+
+                    if ui
+                        .add_enabled(has_sel, egui::Button::new("📂 Folder").min_size([80.0, 32.0].into()))
+                        .clicked()
+                    {
+                        if let Some(it) = &selected_item {
+                            open_folder(&it.save_dir);
+                        }
+                    }
+
+                    ui.add_space(6.0);
+                    let online = self.server_online.load(Ordering::Relaxed);
+                    let enabled = self.auto_capture_enabled.load(Ordering::Relaxed);
+                    let (pill_text, pill_color) = if !online {
+                        (format!("○ Capture Port {LISTEN_PORT} Busy"), STATUS_ERROR)
+                    } else if enabled {
+                        (format!("● Auto-Capture ON (Port {LISTEN_PORT})"), STATUS_SUCCESS)
+                    } else {
+                        (format!("⏸ Auto-Capture Paused"), STATUS_WARNING)
+                    };
+
+                    let pill_btn = egui::Button::new(
+                        egui::RichText::new(pill_text).size(12.0).strong().color(pill_color),
+                    )
+                    .fill(BG_SURFACE)
+                    .stroke(egui::Stroke::new(1.0, pill_color))
+                    .rounding(999.0);
+                    if ui.add_sized([220.0, 30.0], pill_btn).clicked() && online {
+                        self.auto_capture_enabled.store(!enabled, Ordering::Relaxed);
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let current_limit = self.manager.speed_limit_kbps.load(Ordering::Relaxed);
+                        let label = match current_limit {
+                            0 => "Speed: Unlimited".to_string(),
+                            k if k >= 1024 => format!("Speed: {} MB/s", k / 1024),
+                            k => format!("Speed: {} KB/s", k),
+                        };
+                        egui::ComboBox::from_id_salt("speed_limit")
+                            .selected_text(label)
+                            .show_ui(ui, |ui| {
+                                let presets = [
+                                    (0u64, "Unlimited"),
+                                    (512, "512 KB/s"),
+                                    (1024, "1 MB/s"),
+                                    (5120, "5 MB/s"),
+                                    (10240, "10 MB/s"),
+                                ];
+                                for (val, text) in presets {
+                                    if ui
+                                        .selectable_label(current_limit == val, text)
+                                        .clicked()
+                                    {
+                                        self.manager
+                                            .speed_limit_kbps
+                                            .store(val, Ordering::Relaxed);
+                                    }
+                                }
+                            });
+                    });
+                });
+            });
+
+        // Left Sidebar (Figma Design)
+        egui::SidePanel::left("sidebar")
+            .resizable(false)
+            .exact_width(220.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(BG_SIDEBAR)
+                    .inner_margin(egui::Margin::same(16.0))
+                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    draw_brand_logo(ui, 34.0);
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("RustIDM Pro")
+                                .size(18.0)
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new("Multi-Segment Engine")
+                                .size(10.5)
+                                .color(ACCENT_CYAN),
+                        );
+                    });
+                });
+                ui.add_space(14.0);
+
+                let total_cnt = items_snapshot.len();
+                let dl_cnt = items_snapshot
+                    .iter()
+                    .filter(|i| matches!(i.status, DownloadStatus::Downloading | DownloadStatus::Queued))
+                    .count();
+                let paused_cnt = items_snapshot
+                    .iter()
+                    .filter(|i| i.status == DownloadStatus::Paused)
+                    .count();
+                let done_cnt = items_snapshot
+                    .iter()
+                    .filter(|i| i.status == DownloadStatus::Completed)
+                    .count();
+                let err_cnt = items_snapshot
+                    .iter()
+                    .filter(|i| matches!(i.status, DownloadStatus::Error(_)))
+                    .count();
+
+                let cats = [
+                    (CategoryFilter::All, format!("All Downloads ({total_cnt})")),
+                    (CategoryFilter::Downloading, format!("Active ({dl_cnt})")),
+                    (CategoryFilter::Paused, format!("Paused ({paused_cnt})")),
+                    (CategoryFilter::Completed, format!("Completed ({done_cnt})")),
+                    (CategoryFilter::Errors, format!("Errors ({err_cnt})")),
+                ];
+
+                for (cat, label) in cats {
+                    let active = self.filter == cat;
+                    let btn = egui::Button::new(
+                        egui::RichText::new(label)
+                            .size(13.0)
+                            .color(if active { egui::Color32::WHITE } else { TEXT_PRIMARY }),
+                    )
+                    .fill(if active { ACCENT_PRIMARY } else { BG_SURFACE })
+                    .stroke(egui::Stroke::new(1.0, if active { ACCENT_PRIMARY } else { BORDER_SUBTLE }))
+                    .rounding(8.0);
+                    if ui.add_sized([ui.available_width(), 34.0], btn).clicked() {
+                        self.filter = cat;
+                    }
+                    ui.add_space(4.0);
+                }
+
+                ui.add_space(10.0);
+                // Browser, Background & Startup Card
+                egui::Frame::none()
+                    .fill(BG_SURFACE)
+                    .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .rounding(8.0)
+                    .inner_margin(egui::Margin::same(10.0))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Background & Startup")
+                                .size(12.0)
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.add_space(4.0);
+                        if ui
+                            .checkbox(&mut self.run_on_startup, "Run on Windows Startup")
+                            .changed()
+                        {
+                            match set_startup_enabled(self.run_on_startup) {
+                                Ok(()) => {
+                                    self.protocol_status = Some(if self.run_on_startup {
+                                        "✓ Added to Windows Startup".to_string()
+                                    } else {
+                                        "Removed from Startup".to_string()
+                                    });
+                                }
+                                Err(e) => {
+                                    self.run_on_startup = !self.run_on_startup;
+                                    self.protocol_status = Some(e);
+                                }
+                            }
+                        }
+                        ui.checkbox(&mut self.minimize_to_tray, "Keep in Tray on Close");
+                        ui.checkbox(&mut self.clipboard_monitor, "Clipboard Monitor");
+                        ui.add_space(4.0);
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 26.0],
+                                egui::Button::new("🧩 Extension Folder"),
+                            )
+                            .on_hover_text(
+                                "Load this folder in Chrome/Edge (chrome://extensions -> Developer mode -> Load unpacked)",
+                            )
+                            .clicked()
+                        {
+                            let ext_dir = extension_folder_path();
+                            open_folder(&ext_dir);
+                        }
+                        ui.add_space(4.0);
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 26.0],
+                                egui::Button::new("🔗 Register rustidm://"),
+                            )
+                            .clicked()
+                        {
+                            self.protocol_status = Some(register_rustidm_protocol());
+                        }
+                        if let Some(st) = &self.protocol_status {
+                            ui.add_space(2.0);
+                            ui.label(egui::RichText::new(st).size(10.0).color(ACCENT_CYAN));
+                        }
+                    });
+
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 26.0],
+                            egui::Button::new(
+                                egui::RichText::new("⏻ Quit Completely")
+                                    .size(11.5)
+                                    .color(STATUS_ERROR),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        self.allow_exit = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    ui.add_space(6.0);
+                    let total_speed: f64 = items_snapshot
+                        .iter()
+                        .filter(|i| i.status == DownloadStatus::Downloading)
+                        .map(|i| i.speed_bps)
+                        .sum();
+                    ui.label(
+                        egui::RichText::new(format!("Speed: {}", format_speed(total_speed)))
+                            .size(13.0)
+                            .strong()
+                            .color(ACCENT_CYAN),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("Active Tasks: {dl_cnt}"))
+                            .size(11.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                });
+            });
+
+        // Bottom Segments Inspector Panel
+        if let Some(sel) = &selected_item {
+            egui::TopBottomPanel::bottom("details_panel")
+                .resizable(true)
+                .default_height(155.0)
+                .frame(
+                    egui::Frame::none()
+                        .fill(BG_SIDEBAR)
+                        .inner_margin(egui::Margin::symmetric(20.0, 12.0))
+                        .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(&sel.filename).strong().color(TEXT_PRIMARY));
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Parallel Segments ({} Connections) • Resumable: {}",
+                                sel.segments.len(),
+                                if sel.supports_ranges { "Yes" } else { "No" }
+                            ))
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                        );
+                        if sel.status == DownloadStatus::Completed {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Open File").clicked() {
+                                        open_file(&sel.final_path());
+                                    }
+                                },
+                            );
+                        }
+                    });
+                    ui.label(egui::RichText::new(&sel.url).size(11.0).color(TEXT_SECONDARY));
+                    if let DownloadStatus::Error(err) = &sel.status {
+                        ui.label(egui::RichText::new(format!("Error: {err}")).size(12.0).color(STATUS_ERROR));
+                    }
+
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("segments_scroll")
+                        .show(ui, |ui| {
+                            let cols = 8usize.min(sel.segments.len().max(1));
+                            egui::Grid::new("segments_grid")
+                                .num_columns(cols)
+                                .spacing([10.0, 8.0])
+                                .show(ui, |ui| {
+                                    for (idx, seg) in sel.segments.iter().enumerate() {
+                                        let p = seg.progress();
+                                        ui.vertical(|ui| {
+                                            ui.set_width(92.0);
+                                            ui.label(
+                                                egui::RichText::new(format!("#{}  {:.0}%", idx + 1, p * 100.0))
+                                                    .size(11.0)
+                                                    .color(TEXT_SECONDARY),
+                                            );
+                                            let bar = egui::ProgressBar::new(p)
+                                                .desired_height(6.0)
+                                                .fill(if seg.done { STATUS_SUCCESS } else { ACCENT_CYAN });
+                                            ui.add(bar);
+                                        });
+                                        if (idx + 1) % cols == 0 {
+                                            ui.end_row();
+                                        }
+                                    }
+                                });
+                        });
+                });
+        }
+
+        // Main Central Panel (Search + Clipboard Banner + Cards)
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(BG_APP)
+                    .inner_margin(egui::Margin::same(18.0)),
+            )
+            .show(ctx, |ui| {
+                // Clipboard URL Detected Banner
+                if let Some(clip_url) = self.clipboard_banner_url.clone() {
+                    egui::Frame::none()
+                        .fill(BG_SURFACE)
+                        .stroke(egui::Stroke::new(1.0, ACCENT_CYAN))
+                        .rounding(8.0)
+                        .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("📋 Link detected in clipboard:")
+                                        .strong()
+                                        .color(ACCENT_CYAN),
+                                );
+                                let short = if clip_url.len() > 55 {
+                                    format!("{}...", &clip_url[..55])
+                                } else {
+                                    clip_url.clone()
+                                };
+                                ui.label(egui::RichText::new(short).size(12.0).color(TEXT_PRIMARY));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.button("✕").clicked() {
+                                            self.clipboard_banner_url = None;
+                                        }
+                                        let dl_btn = egui::Button::new(
+                                            egui::RichText::new("Download Now").color(egui::Color32::WHITE),
+                                        )
+                                        .fill(ACCENT_PRIMARY);
+                                        if ui.add(dl_btn).clicked() {
+                                            self.manager.add_download(
+                                                clip_url,
+                                                self.new_save_dir.clone(),
+                                                None,
+                                                self.new_threads,
+                                            );
+                                            self.clipboard_banner_url = None;
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    ui.add_space(10.0);
+                }
+
+                // Search Bar
+                egui::Frame::none()
+                    .fill(BG_SURFACE)
+                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                    .rounding(8.0)
+                    .inner_margin(egui::Margin::symmetric(12.0, 6.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("🔍").color(TEXT_SECONDARY));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.search_query)
+                                    .hint_text("Filter downloads by filename or URL...")
+                                    .frame(false)
+                                    .desired_width(ui.available_width() - 28.0),
+                            );
+                            if !self.search_query.is_empty() && ui.button("✕").clicked() {
+                                self.search_query.clear();
+                            }
+                        });
+                    });
+                ui.add_space(12.0);
+
+                let filtered = self.filtered_items(&items_snapshot);
+                if filtered.is_empty() {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                "No downloads yet. Click '+ Add URL' or download from your browser.",
+                            )
+                            .color(TEXT_SECONDARY),
+                        );
+                    });
+                } else {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for item in filtered {
+                            let is_selected = self.selected_id.as_deref() == Some(&item.id);
+                            let border_col = if is_selected { ACCENT_PRIMARY } else { BORDER_SUBTLE };
+
+                            let resp = egui::Frame::none()
+                                .fill(BG_CARD)
+                                .stroke(egui::Stroke::new(if is_selected { 1.5 } else { 1.0 }, border_col))
+                                .rounding(10.0)
+                                .inner_margin(egui::Margin::symmetric(16.0, 12.0))
+                                .show(ui, |ui| {
+                                    // RowTop: Extension Badge + Filename + Status
+                                    ui.horizontal(|ui| {
+                                        let ext = file_ext_badge(&item.filename);
+                                        egui::Frame::none()
+                                            .fill(ACCENT_PRIMARY)
+                                            .rounding(6.0)
+                                            .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    egui::RichText::new(ext)
+                                                        .size(10.0)
+                                                        .strong()
+                                                        .color(egui::Color32::WHITE),
+                                                );
+                                            });
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            egui::RichText::new(&item.filename)
+                                                .size(14.0)
+                                                .strong()
+                                                .color(TEXT_PRIMARY),
+                                        );
+                                        ui.add_space(8.0);
+                                        status_label(ui, &item.status, item.segments.len());
+                                    });
+
+                                    ui.add_space(8.0);
+
+                                    // Progress Track (8px sleek bar)
+                                    let prog = item.progress();
+                                    let bar_color = match item.status {
+                                        DownloadStatus::Completed => STATUS_SUCCESS,
+                                        DownloadStatus::Paused => STATUS_WARNING,
+                                        DownloadStatus::Error(_) => STATUS_ERROR,
+                                        _ => ACCENT_CYAN,
+                                    };
+                                    ui.add(
+                                        egui::ProgressBar::new(prog)
+                                            .desired_height(8.0)
+                                            .fill(bar_color),
+                                    );
+
+                                    ui.add_space(8.0);
+
+                                    // RowMeta: Size + Percentage + Speed + ETA
+                                    ui.horizontal(|ui| {
+                                        let dl = format_bytes(item.downloaded_bytes());
+                                        let tot = item
+                                            .total_size
+                                            .map(format_bytes)
+                                            .unwrap_or_else(|| "Unknown".to_string());
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{dl} / {tot} ({:.1}%)",
+                                                prog * 100.0
+                                            ))
+                                            .size(12.0)
+                                            .color(TEXT_SECONDARY),
+                                        );
+                                        ui.add_space(14.0);
+                                        if item.status == DownloadStatus::Downloading {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{}  •  ETA {}",
+                                                    format_speed(item.speed_bps),
+                                                    format_eta(item.eta_seconds)
+                                                ))
+                                                .size(12.0)
+                                                .strong()
+                                                .color(ACCENT_CYAN),
+                                            );
+                                        } else if item.status == DownloadStatus::Completed {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "Finished • {} threads",
+                                                    item.segments.len()
+                                                ))
+                                                .size(12.0)
+                                                .color(STATUS_SUCCESS),
+                                            );
+                                        }
+                                    });
+                                })
+                                .response;
+
+                            let click_resp = resp.interact(egui::Sense::click());
+                            if click_resp.clicked() {
+                                self.selected_id = Some(item.id.clone());
+                            }
+                            if click_resp.double_clicked()
+                                && item.status == DownloadStatus::Completed
+                            {
+                                open_file(&item.final_path());
+                            }
+                            ui.add_space(10.0);
+                        }
+                    });
+                }
+            });
+
+        // Add URL Modal
+        if self.show_add_modal {
+            egui::Window::new("Add New Download")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_width(460.0);
+                    ui.label("Download URL (HTTP / HTTPS):");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_url)
+                            .hint_text("https://example.com/file.zip")
+                            .desired_width(f32::INFINITY),
+                    );
+
+                    ui.add_space(6.0);
+                    ui.label("Custom Filename (optional):");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_filename)
+                            .hint_text("Leave empty to auto-detect")
+                            .desired_width(f32::INFINITY),
+                    );
+
+                    ui.add_space(6.0);
+                    ui.label("Save Directory:");
+                    ui.horizontal(|ui| {
+                        let mut dir_str = self.new_save_dir.to_string_lossy().to_string();
+                        ui.add_enabled(
+                            false,
+                            egui::TextEdit::singleline(&mut dir_str).desired_width(350.0),
+                        );
+                        if ui.button("Browse...").clicked() {
+                            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                                self.new_save_dir = folder;
+                            }
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Connections (Threads):");
+                        ui.add(egui::Slider::new(&mut self.new_threads, 1..=16));
+                    });
+
+                    if let Some(err) = &self.url_error {
+                        ui.colored_label(STATUS_ERROR, err);
+                    }
+
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Start Download").clicked() {
+                            let trimmed = self.new_url.trim().to_string();
+                            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                                let custom = if self.new_filename.trim().is_empty() {
+                                    None
+                                } else {
+                                    Some(self.new_filename.trim().to_string())
+                                };
+                                self.manager.add_download(
+                                    trimmed,
+                                    self.new_save_dir.clone(),
+                                    custom,
+                                    self.new_threads,
+                                );
+                                self.new_url.clear();
+                                self.new_filename.clear();
+                                self.url_error = None;
+                                self.show_add_modal = false;
+                            } else {
+                                self.url_error = Some(
+                                    "Please enter a valid http:// or https:// URL.".to_string(),
+                                );
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.show_add_modal = false;
+                            self.url_error = None;
+                        }
+                    });
+                });
+        }
+
+        // Delete Confirmation Modal
+        if let Some(del_id) = self.confirm_delete_id.clone() {
+            egui::Window::new("Confirm Delete")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.label("Remove this download from the list?");
+                    ui.checkbox(&mut self.delete_disk_file, "Also delete downloaded file from disk");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Delete").clicked() {
+                            self.manager.remove_download(&del_id, self.delete_disk_file);
+                            if self.selected_id.as_deref() == Some(&del_id) {
+                                self.selected_id = None;
+                            }
+                            self.confirm_delete_id = None;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.confirm_delete_id = None;
+                        }
+                    });
+                });
+        }
+    }
+}
+
+fn status_label(ui: &mut egui::Ui, status: &DownloadStatus, threads: usize) {
+    let (text, color) = match status {
+        DownloadStatus::Queued => ("Queued".to_string(), TEXT_SECONDARY),
+        DownloadStatus::Downloading => (format!("Downloading • {threads} threads"), ACCENT_CYAN),
+        DownloadStatus::Paused => ("Paused • Resumable".to_string(), STATUS_WARNING),
+        DownloadStatus::Completed => ("Completed".to_string(), STATUS_SUCCESS),
+        DownloadStatus::Error(_) => ("Error".to_string(), STATUS_ERROR),
+    };
+    ui.label(egui::RichText::new(text).size(12.0).color(color));
+}
+
+fn file_ext_badge(filename: &str) -> String {
+    Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_uppercase())
+        .filter(|e| !e.is_empty() && e.len() <= 4)
+        .unwrap_or_else(|| "FILE".to_string())
+}
+
+fn is_downloadable_url(s: &str) -> bool {
+    if !s.starts_with("http://") && !s.starts_with("https://") {
+        return false;
+    }
+    let lower = s.split('?').next().unwrap_or(s).to_lowercase();
+    DOWNLOADABLE_EXTS.iter().any(|ext| lower.ends_with(ext))
+}
+
+fn extension_folder_path() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            // Check next to exe or project root (target/release/../..)
+            let candidate1 = dir.join("browser-extension");
+            if candidate1.exists() {
+                return candidate1;
+            }
+            if let Some(root) = dir.parent().and_then(|p| p.parent()) {
+                let candidate2 = root.join("browser-extension");
+                if candidate2.exists() {
+                    return candidate2;
+                }
+            }
+        }
+    }
+    PathBuf::from(r"C:\Users\djall\.gemini\antigravity\scratch\rust-idm\browser-extension")
+}
+
+fn register_rustidm_protocol() -> String {
+    #[cfg(windows)]
+    {
+        let Ok(exe) = std::env::current_exe() else {
+            return "Cannot locate exe".to_string();
+        };
+        let exe_str = exe.to_string_lossy();
+        let cmd_val = format!("\"{exe_str}\" \"%1\"");
+        let cmds = [
+            vec!["add", r"HKCU\Software\Classes\rustidm", "/ve", "/d", "URL:RustIDM Protocol", "/f"],
+            vec!["add", r"HKCU\Software\Classes\rustidm", "/v", "URL Protocol", "/d", "", "/f"],
+            vec!["add", r"HKCU\Software\Classes\rustidm\shell\open\command", "/ve", "/d", &cmd_val, "/f"],
+        ];
+        for args in cmds {
+            let res = std::process::Command::new("reg").args(args).output();
+            if res.is_err() || !res.unwrap().status.success() {
+                return "Failed to register protocol".to_string();
+            }
+        }
+        "✓ rustidm:// registered".to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        "Windows only".to_string()
+    }
+}
+
+fn open_folder(path: &PathBuf) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer").arg(path).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(path).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
+fn open_file(path: &PathBuf) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path.to_string_lossy()])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(path).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
+fn draw_brand_logo(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let p = ui.painter();
+    let rounding = size * 0.22;
+    p.rect(
+        rect,
+        rounding,
+        egui::Color32::from_rgb(18, 22, 36),
+        egui::Stroke::new(1.5_f32, ACCENT_PRIMARY),
+    );
+
+    let c = rect.center();
+    let s = size;
+    // Vertical cyan shaft
+    p.line_segment(
+        [egui::pos2(c.x, c.y - s * 0.28), egui::pos2(c.x, c.y + s * 0.12)],
+        egui::Stroke::new(3.0_f32, ACCENT_CYAN),
+    );
+    // Electric blue chevron
+    p.line_segment(
+        [egui::pos2(c.x - s * 0.19, c.y - s * 0.04), egui::pos2(c.x, c.y + s * 0.16)],
+        egui::Stroke::new(3.0_f32, ACCENT_PRIMARY),
+    );
+    p.line_segment(
+        [egui::pos2(c.x + s * 0.19, c.y - s * 0.04), egui::pos2(c.x, c.y + s * 0.16)],
+        egui::Stroke::new(3.0_f32, ACCENT_PRIMARY),
+    );
+    // Emerald base bar
+    p.line_segment(
+        [egui::pos2(c.x - s * 0.24, c.y + s * 0.28), egui::pos2(c.x + s * 0.24, c.y + s * 0.28)],
+        egui::Stroke::new(2.8_f32, STATUS_SUCCESS),
+    );
+}
+
+fn is_startup_enabled() -> bool {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "RustIDMPro",
+            ])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn set_startup_enabled(enable: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        if enable {
+            let exe = std::env::current_exe().map_err(|e| format!("Exe error: {e}"))?;
+            let val = format!("\"{}\" --background", exe.to_string_lossy());
+            let out = std::process::Command::new("reg")
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "RustIDMPro",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &val,
+                    "/f",
+                ])
+                .output()
+                .map_err(|e| format!("Registry error: {e}"))?;
+            if !out.status.success() {
+                return Err("Failed to add startup entry".to_string());
+            }
+        } else {
+            let _ = std::process::Command::new("reg")
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "RustIDMPro",
+                    "/f",
+                ])
+                .output();
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enable;
+        Err("Windows only".to_string())
+    }
+}

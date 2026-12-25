@@ -339,6 +339,7 @@ impl DownloadManager {
         });
     }
 
+    #[allow(dead_code)]
     pub fn pause_all(&self) {
         let mgr = self.clone();
         self.runtime.spawn(async move {
@@ -349,6 +350,7 @@ impl DownloadManager {
         });
     }
 
+    #[allow(dead_code)]
     pub fn resume_all(&self) {
         let mgr = self.clone();
         self.runtime.spawn(async move {

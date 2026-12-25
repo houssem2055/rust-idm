@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tray_icon::menu::MenuEvent;
-use tray_icon::{MouseButton, TrayIconEvent};
 
 // Figma Design System Color Tokens
 const BG_APP: egui::Color32 = egui::Color32::from_rgb(15, 17, 26);
@@ -37,26 +35,26 @@ pub fn apply_figma_theme(ctx: &egui::Context) {
     visuals.faint_bg_color = BG_CARD;
 
     visuals.widgets.noninteractive.bg_fill = BG_SURFACE;
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER_SUBTLE);
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, BORDER_SUBTLE);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT_PRIMARY);
     visuals.widgets.noninteractive.rounding = egui::Rounding::same(8.0);
 
     visuals.widgets.inactive.bg_fill = BG_SURFACE;
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER_SUBTLE);
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, BORDER_SUBTLE);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT_PRIMARY);
     visuals.widgets.inactive.rounding = egui::Rounding::same(8.0);
 
     visuals.widgets.hovered.bg_fill = BG_CARD;
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT_PRIMARY);
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, ACCENT_PRIMARY);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, TEXT_PRIMARY);
     visuals.widgets.hovered.rounding = egui::Rounding::same(8.0);
 
     visuals.widgets.active.bg_fill = ACCENT_PRIMARY;
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
     visuals.widgets.active.rounding = egui::Rounding::same(8.0);
 
     visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(59, 130, 246, 70);
-    visuals.selection.stroke = egui::Stroke::new(1.0, ACCENT_PRIMARY);
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, ACCENT_PRIMARY);
 
     ctx.set_visuals(visuals);
 }
@@ -74,12 +72,11 @@ pub struct RustIdmApp {
     manager: DownloadManager,
     auto_capture_enabled: Arc<AtomicBool>,
     server_online: Arc<AtomicBool>,
-    show_window_flag: Arc<AtomicBool>,
-    tray_handles: Option<TrayHandles>,
+    is_visible_flag: Arc<AtomicBool>,
+    _tray_handles: Option<TrayHandles>,
     minimize_to_tray: bool,
     run_on_startup: bool,
     allow_exit: bool,
-    is_visible: bool,
     selected_id: Option<String>,
     filter: CategoryFilter,
     search_query: String,
@@ -110,9 +107,8 @@ impl RustIdmApp {
         manager: DownloadManager,
         auto_capture_enabled: Arc<AtomicBool>,
         server_online: Arc<AtomicBool>,
-        show_window_flag: Arc<AtomicBool>,
+        is_visible_flag: Arc<AtomicBool>,
         tray_handles: Option<TrayHandles>,
-        is_visible: bool,
     ) -> Self {
         let default_dir = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
         let mut clipboard = arboard::Clipboard::new().ok();
@@ -124,12 +120,11 @@ impl RustIdmApp {
             manager,
             auto_capture_enabled,
             server_online,
-            show_window_flag,
-            tray_handles,
+            is_visible_flag,
+            _tray_handles: tray_handles,
             minimize_to_tray: true,
             run_on_startup: is_startup_enabled(),
             allow_exit: false,
-            is_visible,
             selected_id: None,
             filter: CategoryFilter::All,
             search_query: String::new(),
@@ -151,54 +146,16 @@ impl RustIdmApp {
     }
 
     fn handle_tray_and_close(&mut self, ctx: &egui::Context) {
-        if self.show_window_flag.swap(false, Ordering::Relaxed) {
-            self.is_visible = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
-
-        if let Some(handles) = &self.tray_handles {
-            while let Ok(ev) = MenuEvent::receiver().try_recv() {
-                if ev.id == handles.show_id {
-                    self.is_visible = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                } else if ev.id == handles.toggle_capture_id {
-                    let cur = self.auto_capture_enabled.load(Ordering::Relaxed);
-                    self.auto_capture_enabled.store(!cur, Ordering::Relaxed);
-                } else if ev.id == handles.quit_id {
-                    self.allow_exit = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            }
-
-            while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
-                if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    ..
-                }
-                | TrayIconEvent::DoubleClick {
-                    button: MouseButton::Left,
-                    ..
-                } = ev
-                {
-                    self.is_visible = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                }
-            }
-        }
-
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit && self.minimize_to_tray
         {
-            self.is_visible = false;
+            self.is_visible_flag.store(false, Ordering::Relaxed);
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
     }
 
     fn poll_clipboard(&mut self) {
-        if !self.clipboard_monitor || !self.is_visible {
+        if !self.clipboard_monitor || !self.is_visible_flag.load(Ordering::Relaxed) {
             return;
         }
         if self.last_clip_check.elapsed() < Duration::from_millis(1500) {
@@ -253,7 +210,7 @@ impl eframe::App for RustIdmApp {
 
         if any_active {
             ctx.request_repaint_after(Duration::from_millis(120));
-        } else if self.is_visible && self.clipboard_monitor {
+        } else if self.is_visible_flag.load(Ordering::Relaxed) && self.clipboard_monitor {
             ctx.request_repaint_after(Duration::from_millis(1500));
         }
 
@@ -269,7 +226,7 @@ impl eframe::App for RustIdmApp {
                 egui::Frame::none()
                     .fill(BG_SIDEBAR)
                     .inner_margin(egui::Margin::symmetric(16.0, 10.0))
-                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)),
+                    .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -350,7 +307,7 @@ impl eframe::App for RustIdmApp {
                         egui::RichText::new(pill_text).size(12.0).strong().color(pill_color),
                     )
                     .fill(BG_SURFACE)
-                    .stroke(egui::Stroke::new(1.0, pill_color))
+                    .stroke(egui::Stroke::new(1.0_f32, pill_color))
                     .rounding(999.0);
                     if ui.add_sized([220.0, 30.0], pill_btn).clicked() && online {
                         self.auto_capture_enabled.store(!enabled, Ordering::Relaxed);
@@ -396,7 +353,7 @@ impl eframe::App for RustIdmApp {
                 egui::Frame::none()
                     .fill(BG_SIDEBAR)
                     .inner_margin(egui::Margin::same(16.0))
-                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)),
+                    .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -452,7 +409,7 @@ impl eframe::App for RustIdmApp {
                             .color(if active { egui::Color32::WHITE } else { TEXT_PRIMARY }),
                     )
                     .fill(if active { ACCENT_PRIMARY } else { BG_SURFACE })
-                    .stroke(egui::Stroke::new(1.0, if active { ACCENT_PRIMARY } else { BORDER_SUBTLE }))
+                    .stroke(egui::Stroke::new(1.0_f32, if active { ACCENT_PRIMARY } else { BORDER_SUBTLE }))
                     .rounding(8.0);
                     if ui.add_sized([ui.available_width(), 34.0], btn).clicked() {
                         self.filter = cat;
@@ -569,7 +526,7 @@ impl eframe::App for RustIdmApp {
                     egui::Frame::none()
                         .fill(BG_SIDEBAR)
                         .inner_margin(egui::Margin::symmetric(20.0, 12.0))
-                        .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)),
+                        .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE)),
                 )
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
@@ -644,7 +601,7 @@ impl eframe::App for RustIdmApp {
                 if let Some(clip_url) = self.clipboard_banner_url.clone() {
                     egui::Frame::none()
                         .fill(BG_SURFACE)
-                        .stroke(egui::Stroke::new(1.0, ACCENT_CYAN))
+                        .stroke(egui::Stroke::new(1.0_f32, ACCENT_CYAN))
                         .rounding(8.0)
                         .inner_margin(egui::Margin::symmetric(12.0, 8.0))
                         .show(ui, |ui| {
@@ -689,7 +646,7 @@ impl eframe::App for RustIdmApp {
                 // Search Bar
                 egui::Frame::none()
                     .fill(BG_SURFACE)
-                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                    .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
                     .rounding(8.0)
                     .inner_margin(egui::Margin::symmetric(12.0, 6.0))
                     .show(ui, |ui| {
@@ -726,7 +683,7 @@ impl eframe::App for RustIdmApp {
 
                             let resp = egui::Frame::none()
                                 .fill(BG_CARD)
-                                .stroke(egui::Stroke::new(if is_selected { 1.5 } else { 1.0 }, border_col))
+                                .stroke(egui::Stroke::new(if is_selected { 1.5_f32 } else { 1.0_f32 }, border_col))
                                 .rounding(10.0)
                                 .inner_margin(egui::Margin::symmetric(16.0, 12.0))
                                 .show(ui, |ui| {

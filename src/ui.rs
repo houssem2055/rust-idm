@@ -192,6 +192,7 @@ pub struct RustIdmApp {
     // Live speed graph history (last 60 samples)
     speed_history: VecDeque<f64>,
     last_speed_sample: Instant,
+    show_speed_graph: bool,
 }
 
 impl RustIdmApp {
@@ -271,6 +272,7 @@ impl RustIdmApp {
             expected_sha256: String::new(),
             speed_history: VecDeque::with_capacity(60),
             last_speed_sample: Instant::now(),
+            show_speed_graph: false,
         }
     }
 
@@ -1022,14 +1024,30 @@ impl eframe::App for RustIdmApp {
                         }
                         self.speed_history.push_back(total_speed);
                     }
-                    draw_speed_graph(ui, &self.speed_history);
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(format!("Speed: {}", format_speed(total_speed)))
-                            .size(13.0)
-                            .strong()
-                            .color(ACCENT_CYAN),
+                    if self.show_speed_graph {
+                        draw_speed_graph(ui, &self.speed_history);
+                        ui.add_space(4.0);
+                    }
+                    let speed_btn_text = format!(
+                        "{} Speed: {}",
+                        if self.show_speed_graph { "📉" } else { "📈" },
+                        format_speed(total_speed)
                     );
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(speed_btn_text)
+                                    .size(12.5)
+                                    .strong()
+                                    .color(ACCENT_CYAN),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Click to show / hide live speed graph")
+                        .clicked()
+                    {
+                        self.show_speed_graph = !self.show_speed_graph;
+                    }
                     let total_dl_bytes: u64 = items_snapshot
                         .iter()
                         .map(|i| i.downloaded_bytes())

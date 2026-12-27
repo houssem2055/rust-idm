@@ -1771,27 +1771,52 @@ impl eframe::App for RustIdmApp {
                     .filter(|i| i.status == DownloadStatus::Downloading)
                     .map(|i| i.speed_bps)
                     .sum();
+                // 4 Spacious KPI Summary Cards (Figma v2 Design)
+                let avail_w = ui.available_width();
+                let gap = 12.0_f32;
+                let card_w = ((avail_w - gap * 3.0) / 4.0).max(120.0);
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
                     for (lbl, val, col) in [
-                        ("Speed", format_speed(total_bps), ACCENT_CYAN),
-                        ("Active", active_n.to_string(), ACCENT_PRIMARY),
-                        ("Done", done_n.to_string(), STATUS_SUCCESS),
-                        ("Failed", err_n.to_string(), if err_n > 0 { egui::Color32::from_rgb(239, 68, 68) } else { TEXT_SECONDARY }),
+                        ("TOTAL SPEED", format_speed(total_bps), ACCENT_CYAN),
+                        (
+                            "ACTIVE",
+                            format!("{active_n} downloads"),
+                            ACCENT_PRIMARY,
+                        ),
+                        ("COMPLETED", format!("{done_n} files"), STATUS_SUCCESS),
+                        (
+                            "FAILED",
+                            format!("{err_n} errors"),
+                            if err_n > 0 { STATUS_ERROR } else { TEXT_SECONDARY },
+                        ),
                     ] {
                         egui::Frame::none()
-                            .fill(BG_SURFACE)
-                            .stroke(egui::Stroke::new(0.8_f32, BORDER_SUBTLE))
-                            .rounding(6.0)
-                            .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+                            .fill(BG_CARD)
+                            .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                            .rounding(10.0)
+                            .inner_margin(egui::Margin::symmetric(14.0, 10.0))
                             .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(format!("{lbl}:")).size(11.0).color(TEXT_SECONDARY));
-                                    ui.label(egui::RichText::new(val).size(11.5).strong().color(col));
+                                ui.set_width((card_w - 28.0).max(80.0));
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(lbl)
+                                            .size(10.0)
+                                            .strong()
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        egui::RichText::new(val)
+                                            .size(17.5)
+                                            .strong()
+                                            .color(col),
+                                    );
                                 });
                             });
                     }
                 });
-                ui.add_space(8.0);
+                ui.add_space(10.0);
 
                 // Auto-Update Available Banner
                 let upd_opt = self
@@ -2161,26 +2186,111 @@ impl eframe::App for RustIdmApp {
                                                 .color(TEXT_PRIMARY),
                                         );
                                         ui.add_space(8.0);
-                                        status_label(ui, &item.status, item.segments.len(), item.is_torrent(), item.peers);
+                                        if item.status != DownloadStatus::Completed {
+                                            status_label(ui, &item.status, item.segments.len(), item.is_torrent(), item.peers);
+                                        }
+                                        // Right-aligned inline action buttons (Figma v2 Design)
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new("🗑")
+                                                            .fill(BG_SURFACE)
+                                                            .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                                            .rounding(7.0),
+                                                    )
+                                                    .on_hover_text("Delete")
+                                                    .clicked()
+                                                {
+                                                    self.confirm_delete_id = Some(item.id.clone());
+                                                    self.confirm_delete_bulk.clear();
+                                                    self.delete_disk_file = false;
+                                                }
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new("📁")
+                                                            .fill(BG_SURFACE)
+                                                            .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                                            .rounding(7.0),
+                                                    )
+                                                    .on_hover_text("Open Folder")
+                                                    .clicked()
+                                                {
+                                                    open_folder(&item.save_dir);
+                                                }
+                                                if item.status == DownloadStatus::Completed {
+                                                    if ui
+                                                        .add(
+                                                            egui::Button::new("↗ Open")
+                                                                .fill(BG_SURFACE)
+                                                                .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                                                .rounding(7.0),
+                                                        )
+                                                        .on_hover_text("Open File")
+                                                        .clicked()
+                                                    {
+                                                        open_file(&item.final_path());
+                                                    }
+                                                    egui::Frame::none()
+                                                        .fill(egui::Color32::from_rgb(14, 56, 45))
+                                                        .rounding(6.0)
+                                                        .inner_margin(egui::Margin::symmetric(8.0, 3.0))
+                                                        .show(ui, |ui| {
+                                                            ui.label(
+                                                                egui::RichText::new("Completed")
+                                                                    .size(10.5)
+                                                                    .strong()
+                                                                    .color(STATUS_SUCCESS),
+                                                            );
+                                                        });
+                                                } else if item.status == DownloadStatus::Downloading {
+                                                    if ui
+                                                        .add(
+                                                            egui::Button::new("⏸")
+                                                                .fill(BG_SURFACE)
+                                                                .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                                                .rounding(7.0),
+                                                        )
+                                                        .on_hover_text("Pause")
+                                                        .clicked()
+                                                    {
+                                                        self.manager.pause_download(&item.id);
+                                                    }
+                                                } else if ui
+                                                    .add(
+                                                        egui::Button::new("▶")
+                                                            .fill(BG_SURFACE)
+                                                            .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                                            .rounding(7.0),
+                                                    )
+                                                    .on_hover_text("Resume")
+                                                    .clicked()
+                                                {
+                                                    self.manager.start_download(item.id.clone());
+                                                }
+                                            },
+                                        );
                                     });
 
-                                    ui.add_space(8.0);
-
-                                    // Progress Track (8px sleek bar)
                                     let prog = item.progress();
-                                    let bar_color = match item.status {
-                                        DownloadStatus::Completed => STATUS_SUCCESS,
-                                        DownloadStatus::Paused => STATUS_WARNING,
-                                        DownloadStatus::Error(_) => STATUS_ERROR,
-                                        _ => ACCENT_CYAN,
-                                    };
-                                    ui.add(
-                                        egui::ProgressBar::new(prog)
-                                            .desired_height(8.0)
-                                            .fill(bar_color),
-                                    );
+                                    // Slim 6px progress bar ONLY on incomplete downloads (Figma v2 Design)
+                                    if item.status != DownloadStatus::Completed {
+                                        ui.add_space(8.0);
+                                        let bar_color = match item.status {
+                                            DownloadStatus::Paused => STATUS_WARNING,
+                                            DownloadStatus::Error(_) => STATUS_ERROR,
+                                            _ if item.is_torrent() => ACCENT_TORRENT,
+                                            _ => ACCENT_PRIMARY,
+                                        };
+                                        ui.add(
+                                            egui::ProgressBar::new(prog)
+                                                .desired_height(6.0)
+                                                .fill(bar_color),
+                                        );
+                                    }
 
-                                    ui.add_space(8.0);
+                                    ui.add_space(6.0);
 
                                     // RowMeta: Size + Percentage + Speed + ETA
                                     ui.horizontal(|ui| {

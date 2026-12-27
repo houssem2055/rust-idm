@@ -441,8 +441,9 @@ impl eframe::App for RustIdmApp {
 
         self.poll_clipboard();
 
-        // Lazily load system Unicode font fallback for non-Latin scripts (Arabic, Urdu, Persian, CJK, Cyrillic, Hindi, Bengali, etc.)
-        if !self.fonts_loaded && self.lang.needs_unicode_font() {
+        // Always load system Unicode font fallbacks once so all 20 language names
+        // in the dropdown render crisp glyphs (no missing □□□ boxes) from first frame.
+        if !self.fonts_loaded {
             install_unicode_fallback_font(ctx);
             self.fonts_loaded = true;
         }
@@ -3236,8 +3237,12 @@ fn install_unicode_fallback_font(ctx: &egui::Context) {
     } else {
         &[
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
             "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
             "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         ]
     };
 

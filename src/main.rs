@@ -66,9 +66,71 @@ fn show_main_window_by_pid() {
 #[cfg(not(windows))]
 fn show_main_window_by_pid() {}
 
+fn try_activate_existing_instance(args: &[String], start_in_background: bool) -> bool {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+
+    let addr: SocketAddr = format!("127.0.0.1:{}", server::LISTEN_PORT)
+        .parse()
+        .expect("valid loopback addr");
+
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+
+    let req = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    if !resp.contains("\"app\":\"RustIDM\"") {
+        return false;
+    }
+
+    // Forward any URL / magnet / .torrent arguments to the running instance
+    for arg in args {
+        let cleaned = arg.strip_prefix("rustidm://").unwrap_or(arg).trim();
+        if cleaned.starts_with("http://")
+            || cleaned.starts_with("https://")
+            || rust_idm::models::is_torrent_source(cleaned)
+        {
+            if let Ok(mut add_stream) =
+                TcpStream::connect_timeout(&addr, Duration::from_millis(300))
+            {
+                let body = serde_json::json!({ "url": cleaned, "threads": 8 }).to_string();
+                let post = format!(
+                    "POST /add HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = add_stream.write_all(post.as_bytes());
+            }
+        }
+    }
+
+    // Bring existing window to foreground unless launched with --background
+    if !start_in_background {
+        if let Ok(mut show_stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) {
+            let show_req = "GET /show HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+            let _ = show_stream.write_all(show_req.as_bytes());
+        }
+    }
+
+    true
+}
+
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let start_in_background = args.iter().any(|a| a == "--background");
+
+    // Single-instance guard: if RustIDM Pro is already running, forward URLs & show it
+    if try_activate_existing_instance(&args, start_in_background) {
+        return Ok(());
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

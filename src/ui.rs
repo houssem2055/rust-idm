@@ -5,6 +5,7 @@ use rust_idm::models::{
 use rust_idm::server::LISTEN_PORT;
 use crate::TrayHandles;
 use eframe::egui;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -83,6 +84,7 @@ pub struct RustIdmApp {
     run_on_startup: bool,
     allow_exit: bool,
     selected_id: Option<String>,
+    selected_ids: HashSet<String>,
     filter: CategoryFilter,
     search_query: String,
 
@@ -104,6 +106,7 @@ pub struct RustIdmApp {
 
     // Delete confirmation
     confirm_delete_id: Option<String>,
+    confirm_delete_bulk: Vec<String>,
     delete_disk_file: bool,
 }
 
@@ -131,6 +134,7 @@ impl RustIdmApp {
             run_on_startup: is_startup_enabled(),
             allow_exit: false,
             selected_id: None,
+            selected_ids: HashSet::new(),
             filter: CategoryFilter::All,
             search_query: String::new(),
             clipboard,
@@ -146,6 +150,7 @@ impl RustIdmApp {
             new_threads: 8,
             url_error: None,
             confirm_delete_id: None,
+            confirm_delete_bulk: Vec::new(),
             delete_disk_file: false,
         }
     }
@@ -226,6 +231,22 @@ impl eframe::App for RustIdmApp {
             .and_then(|id| items_snapshot.iter().find(|i| &i.id == id))
             .cloned();
 
+        // Keep selected_ids in sync with existing items
+        self.selected_ids
+            .retain(|id| items_snapshot.iter().any(|i| &i.id == id));
+
+        let selected_items: Vec<&DownloadItem> = items_snapshot
+            .iter()
+            .filter(|i| self.selected_ids.contains(&i.id))
+            .collect();
+        let multi_count = selected_items.len();
+
+        let filtered_ids: Vec<String> = self
+            .filtered_items(&items_snapshot)
+            .iter()
+            .map(|i| i.id.clone())
+            .collect();
+
         // Top Toolbar (Figma Design)
         egui::TopBottomPanel::top("toolbar")
             .frame(
@@ -276,47 +297,125 @@ impl eframe::App for RustIdmApp {
 
                     ui.add_space(4.0);
 
-                    let can_resume = selected_item.as_ref().is_some_and(|i| {
+                    let can_resume = selected_items.iter().any(|i| {
                         matches!(
                             i.status,
                             DownloadStatus::Paused | DownloadStatus::Error(_) | DownloadStatus::Queued
                         )
                     });
-                    let can_pause = selected_item
-                        .as_ref()
-                        .is_some_and(|i| i.status == DownloadStatus::Downloading);
-                    let has_sel = selected_item.is_some();
+                    let can_pause = selected_items
+                        .iter()
+                        .any(|i| i.status == DownloadStatus::Downloading);
+                    let has_sel = multi_count > 0;
+                    let all_filtered_selected = !filtered_ids.is_empty()
+                        && filtered_ids.iter().all(|id| self.selected_ids.contains(id));
 
+                    let select_all_label = if all_filtered_selected {
+                        "☐ None"
+                    } else {
+                        "☑ All"
+                    };
                     if ui
-                        .add_enabled(can_resume, egui::Button::new("▶ Resume").min_size([84.0, 32.0].into()))
+                        .add_enabled(
+                            !filtered_ids.is_empty(),
+                            egui::Button::new(select_all_label).min_size([72.0, 32.0].into()),
+                        )
+                        .on_hover_text("Select / deselect all visible downloads")
                         .clicked()
                     {
-                        if let Some(it) = &selected_item {
-                            self.manager.start_download(it.id.clone());
+                        if all_filtered_selected {
+                            for id in &filtered_ids {
+                                self.selected_ids.remove(id);
+                            }
+                        } else {
+                            for id in &filtered_ids {
+                                self.selected_ids.insert(id.clone());
+                            }
+                            if self.selected_id.is_none() {
+                                self.selected_id = filtered_ids.first().cloned();
+                            }
                         }
                     }
 
+                    let resume_label = if multi_count > 1 {
+                        format!("▶ Resume ({multi_count})")
+                    } else {
+                        "▶ Resume".to_string()
+                    };
                     if ui
-                        .add_enabled(can_pause, egui::Button::new("⏸ Pause").min_size([80.0, 32.0].into()))
+                        .add_enabled(
+                            can_resume,
+                            egui::Button::new(resume_label).min_size([84.0, 32.0].into()),
+                        )
                         .clicked()
                     {
-                        if let Some(it) = &selected_item {
-                            self.manager.pause_download(&it.id);
+                        let ids: Vec<String> = selected_items
+                            .iter()
+                            .filter(|i| {
+                                matches!(
+                                    i.status,
+                                    DownloadStatus::Paused
+                                        | DownloadStatus::Error(_)
+                                        | DownloadStatus::Queued
+                                )
+                            })
+                            .map(|i| i.id.clone())
+                            .collect();
+                        for id in ids {
+                            self.manager.start_download(id);
                         }
                     }
 
+                    let pause_label = if multi_count > 1 {
+                        format!("⏸ Pause ({multi_count})")
+                    } else {
+                        "⏸ Pause".to_string()
+                    };
                     if ui
-                        .add_enabled(has_sel, egui::Button::new("🗑 Delete").min_size([80.0, 32.0].into()))
+                        .add_enabled(
+                            can_pause,
+                            egui::Button::new(pause_label).min_size([80.0, 32.0].into()),
+                        )
                         .clicked()
                     {
-                        if let Some(it) = &selected_item {
+                        let ids: Vec<String> = selected_items
+                            .iter()
+                            .filter(|i| i.status == DownloadStatus::Downloading)
+                            .map(|i| i.id.clone())
+                            .collect();
+                        for id in ids {
+                            self.manager.pause_download(&id);
+                        }
+                    }
+
+                    let delete_label = if multi_count > 1 {
+                        format!("🗑 Delete ({multi_count})")
+                    } else {
+                        "🗑 Delete".to_string()
+                    };
+                    if ui
+                        .add_enabled(
+                            has_sel,
+                            egui::Button::new(delete_label).min_size([80.0, 32.0].into()),
+                        )
+                        .clicked()
+                    {
+                        if multi_count > 1 {
+                            self.confirm_delete_bulk =
+                                selected_items.iter().map(|i| i.id.clone()).collect();
+                            self.confirm_delete_id = None;
+                        } else if let Some(it) = selected_items.first() {
                             self.confirm_delete_id = Some(it.id.clone());
-                            self.delete_disk_file = false;
+                            self.confirm_delete_bulk.clear();
                         }
+                        self.delete_disk_file = false;
                     }
 
                     if ui
-                        .add_enabled(has_sel, egui::Button::new("📂 Folder").min_size([80.0, 32.0].into()))
+                        .add_enabled(
+                            selected_item.is_some(),
+                            egui::Button::new("📂 Folder").min_size([80.0, 32.0].into()),
+                        )
                         .clicked()
                     {
                         if let Some(it) = &selected_item {
@@ -779,7 +878,7 @@ impl eframe::App for RustIdmApp {
                 } else {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         for item in filtered {
-                            let is_selected = self.selected_id.as_deref() == Some(&item.id);
+                            let is_selected = self.selected_ids.contains(&item.id);
                             let border_col = if is_selected { ACCENT_PRIMARY } else { BORDER_SUBTLE };
 
                             let resp = egui::Frame::none()
@@ -788,8 +887,21 @@ impl eframe::App for RustIdmApp {
                                 .rounding(10.0)
                                 .inner_margin(egui::Margin::symmetric(16.0, 12.0))
                                 .show(ui, |ui| {
-                                    // RowTop: Extension Badge + Filename + Status
+                                    // RowTop: Checkbox + Extension Badge + Filename + Status
                                     ui.horizontal(|ui| {
+                                        let mut checked = is_selected;
+                                        if ui.checkbox(&mut checked, "").changed() {
+                                            if checked {
+                                                self.selected_ids.insert(item.id.clone());
+                                                self.selected_id = Some(item.id.clone());
+                                            } else {
+                                                self.selected_ids.remove(&item.id);
+                                                if self.selected_id.as_deref() == Some(&item.id) {
+                                                    self.selected_id =
+                                                        self.selected_ids.iter().next().cloned();
+                                                }
+                                            }
+                                        }
                                         let (ext, badge_color) = if item.is_torrent() {
                                             ("TORR".to_string(), ACCENT_TORRENT)
                                         } else {
@@ -892,7 +1004,23 @@ impl eframe::App for RustIdmApp {
 
                             let click_resp = resp.interact(egui::Sense::click());
                             if click_resp.clicked() {
-                                self.selected_id = Some(item.id.clone());
+                                let ctrl = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
+                                if ctrl {
+                                    if self.selected_ids.contains(&item.id) {
+                                        self.selected_ids.remove(&item.id);
+                                        if self.selected_id.as_deref() == Some(&item.id) {
+                                            self.selected_id =
+                                                self.selected_ids.iter().next().cloned();
+                                        }
+                                    } else {
+                                        self.selected_ids.insert(item.id.clone());
+                                        self.selected_id = Some(item.id.clone());
+                                    }
+                                } else {
+                                    self.selected_ids.clear();
+                                    self.selected_ids.insert(item.id.clone());
+                                    self.selected_id = Some(item.id.clone());
+                                }
                             }
                             if click_resp.double_clicked()
                                 && item.status == DownloadStatus::Completed
@@ -1001,8 +1129,33 @@ impl eframe::App for RustIdmApp {
                 });
         }
 
-        // Delete Confirmation Modal
-        if let Some(del_id) = self.confirm_delete_id.clone() {
+        // Delete Confirmation Modal (Single or Multi-Select)
+        if !self.confirm_delete_bulk.is_empty() {
+            let count = self.confirm_delete_bulk.len();
+            egui::Window::new("Confirm Delete")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.label(format!("Remove {count} selected downloads from the list?"));
+                    ui.checkbox(&mut self.delete_disk_file, "Also delete downloaded files from disk");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(format!("Delete ({count})")).clicked() {
+                            for id in self.confirm_delete_bulk.drain(..) {
+                                self.manager.remove_download(&id, self.delete_disk_file);
+                                self.selected_ids.remove(&id);
+                                if self.selected_id.as_deref() == Some(&id) {
+                                    self.selected_id = None;
+                                }
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.confirm_delete_bulk.clear();
+                        }
+                    });
+                });
+        } else if let Some(del_id) = self.confirm_delete_id.clone() {
             egui::Window::new("Confirm Delete")
                 .collapsible(false)
                 .resizable(false)
@@ -1014,6 +1167,7 @@ impl eframe::App for RustIdmApp {
                     ui.horizontal(|ui| {
                         if ui.button("Delete").clicked() {
                             self.manager.remove_download(&del_id, self.delete_disk_file);
+                            self.selected_ids.remove(&del_id);
                             if self.selected_id.as_deref() == Some(&del_id) {
                                 self.selected_id = None;
                             }

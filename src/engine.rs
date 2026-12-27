@@ -1595,10 +1595,17 @@ mod tests {
 
     #[test]
     fn test_media_format_ytdlp_args() {
+        assert_eq!(MediaFormat::ALL.len(), 18);
         assert!(MediaFormat::Best.ytdlp_args().is_empty());
-        assert!(MediaFormat::Mp4_1080p.ytdlp_args().contains(&"mp4"));
-        assert!(MediaFormat::Mp4_720p.ytdlp_args().contains(&"bestvideo[height<=720]+bestaudio/best[height<=720]"));
+        assert!(MediaFormat::Mp4_12k.ytdlp_args().contains(&"bestvideo[height<=6480]+bestaudio/best[height<=6480]"));
+        assert!(MediaFormat::Mp4_8k.ytdlp_args().contains(&"bestvideo[height<=4320]+bestaudio/best[height<=4320]"));
+        assert!(MediaFormat::Mp4_4k.ytdlp_args().contains(&"bestvideo[height<=2160]+bestaudio/best[height<=2160]"));
+        assert!(MediaFormat::Mp4_144p.ytdlp_args().contains(&"bestvideo[height<=144]+bestaudio/best[height<=144]"));
+        assert!(MediaFormat::MkvBest.ytdlp_args().contains(&"mkv"));
+        assert!(MediaFormat::WebmBest.ytdlp_args().contains(&"webm"));
         assert!(MediaFormat::Mp3Audio.ytdlp_args().contains(&"mp3"));
-        assert!(MediaFormat::M4aAudio.ytdlp_args().contains(&"m4a"));
+        assert!(MediaFormat::FlacAudio.ytdlp_args().contains(&"flac"));
+        assert!(MediaFormat::WavAudio.ytdlp_args().contains(&"wav"));
+        assert!(MediaFormat::OpusAudio.ytdlp_args().contains(&"opus"));
     }
 }

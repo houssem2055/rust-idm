@@ -13,40 +13,97 @@ pub enum DownloadKind {
 pub enum MediaFormat {
     #[default]
     Best,
+    Mp4_12k,
+    Mp4_8k,
+    Mp4_4k,
+    Mp4_2k,
     Mp4_1080p,
     Mp4_720p,
     Mp4_480p,
     Mp4_360p,
+    Mp4_240p,
+    Mp4_144p,
+    MkvBest,
+    WebmBest,
     Mp3Audio,
     M4aAudio,
+    FlacAudio,
+    WavAudio,
+    OpusAudio,
 }
 
 impl MediaFormat {
     pub const ALL: &'static [MediaFormat] = &[
         MediaFormat::Best,
+        MediaFormat::Mp4_12k,
+        MediaFormat::Mp4_8k,
+        MediaFormat::Mp4_4k,
+        MediaFormat::Mp4_2k,
         MediaFormat::Mp4_1080p,
         MediaFormat::Mp4_720p,
         MediaFormat::Mp4_480p,
         MediaFormat::Mp4_360p,
+        MediaFormat::Mp4_240p,
+        MediaFormat::Mp4_144p,
+        MediaFormat::MkvBest,
+        MediaFormat::WebmBest,
         MediaFormat::Mp3Audio,
         MediaFormat::M4aAudio,
+        MediaFormat::FlacAudio,
+        MediaFormat::WavAudio,
+        MediaFormat::OpusAudio,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             MediaFormat::Best => "Best Quality (Auto)",
+            MediaFormat::Mp4_12k => "MP4 • 12K (6480p)",
+            MediaFormat::Mp4_8k => "MP4 • 8K (4320p)",
+            MediaFormat::Mp4_4k => "MP4 • 4K (2160p)",
+            MediaFormat::Mp4_2k => "MP4 • 2K (1440p)",
             MediaFormat::Mp4_1080p => "MP4 • 1080p (Full HD)",
             MediaFormat::Mp4_720p => "MP4 • 720p (HD)",
             MediaFormat::Mp4_480p => "MP4 • 480p (SD)",
-            MediaFormat::Mp4_360p => "MP4 • 360p (Small)",
+            MediaFormat::Mp4_360p => "MP4 • 360p",
+            MediaFormat::Mp4_240p => "MP4 • 240p",
+            MediaFormat::Mp4_144p => "MP4 • 144p (Smallest)",
+            MediaFormat::MkvBest => "MKV • Best Quality",
+            MediaFormat::WebmBest => "WebM • Best Quality",
             MediaFormat::Mp3Audio => "MP3 • Audio Only",
             MediaFormat::M4aAudio => "M4A • Audio Only",
+            MediaFormat::FlacAudio => "FLAC • Lossless Audio",
+            MediaFormat::WavAudio => "WAV • Uncompressed Audio",
+            MediaFormat::OpusAudio => "OPUS • Audio Only",
         }
     }
 
     pub fn ytdlp_args(self) -> &'static [&'static str] {
         match self {
             MediaFormat::Best => &[],
+            MediaFormat::Mp4_12k => &[
+                "-f",
+                "bestvideo[height<=6480]+bestaudio/best[height<=6480]",
+                "--merge-output-format",
+                "mp4",
+            ],
+            MediaFormat::Mp4_8k => &[
+                "-f",
+                "bestvideo[height<=4320]+bestaudio/best[height<=4320]",
+                "--merge-output-format",
+                "mp4",
+            ],
+            MediaFormat::Mp4_4k => &[
+                "-f",
+                "bestvideo[height<=2160]+bestaudio/best[height<=2160]",
+                "--merge-output-format",
+                "mp4",
+            ],
+            MediaFormat::Mp4_2k => &[
+                "-f",
+                "bestvideo[height<=1440]+bestaudio/best[height<=1440]",
+                "--merge-output-format",
+                "mp4",
+            ],
             MediaFormat::Mp4_1080p => &[
                 "-f",
                 "bestvideo[height<=1080]+bestaudio/best[height<=1080]",
@@ -71,8 +128,25 @@ impl MediaFormat {
                 "--merge-output-format",
                 "mp4",
             ],
+            MediaFormat::Mp4_240p => &[
+                "-f",
+                "bestvideo[height<=240]+bestaudio/best[height<=240]",
+                "--merge-output-format",
+                "mp4",
+            ],
+            MediaFormat::Mp4_144p => &[
+                "-f",
+                "bestvideo[height<=144]+bestaudio/best[height<=144]",
+                "--merge-output-format",
+                "mp4",
+            ],
+            MediaFormat::MkvBest => &["--merge-output-format", "mkv"],
+            MediaFormat::WebmBest => &["--merge-output-format", "webm"],
             MediaFormat::Mp3Audio => &["-x", "--audio-format", "mp3", "--audio-quality", "0"],
             MediaFormat::M4aAudio => &["-x", "--audio-format", "m4a", "--audio-quality", "0"],
+            MediaFormat::FlacAudio => &["-x", "--audio-format", "flac", "--audio-quality", "0"],
+            MediaFormat::WavAudio => &["-x", "--audio-format", "wav", "--audio-quality", "0"],
+            MediaFormat::OpusAudio => &["-x", "--audio-format", "opus", "--audio-quality", "0"],
         }
     }
 }

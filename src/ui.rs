@@ -228,6 +228,7 @@ pub struct RustIdmApp {
 
     // Batch URL modal & Refresh expired link modal
     show_batch_modal: bool,
+    show_qr_modal: bool,
     batch_urls_text: String,
     refresh_link_id: Option<String>,
     refresh_link_url: String,
@@ -259,6 +260,7 @@ impl RustIdmApp {
             false,
         );
 
+        manager.start_scheduler_loop();
         Self {
             manager,
             auto_capture_enabled,
@@ -315,6 +317,7 @@ impl RustIdmApp {
             last_speed_sample: Instant::now(),
             show_speed_graph: false,
             show_batch_modal: false,
+            show_qr_modal: false,
             batch_urls_text: String::new(),
             refresh_link_id: None,
             refresh_link_url: String::new(),
@@ -1134,21 +1137,30 @@ impl eframe::App for RustIdmApp {
                         }
                         ui.add_space(4.0);
                         let mobile_url = &self.cached_mobile_url;
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), 26.0],
-                                egui::Button::new("📱 Copy Phone URL"),
-                            )
-                            .on_hover_text(format!(
-                                "Open on your phone (same Wi-Fi): {mobile_url}"
-                            ))
-                            .clicked()
-                        {
-                            if let Some(cb) = self.clipboard.as_mut() {
-                                let _ = cb.set_text(mobile_url.clone());
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_sized(
+                                    [(ui.available_width() - 44.0).max(80.0), 26.0],
+                                    egui::Button::new("📱 Copy Phone URL"),
+                                )
+                                .on_hover_text(format!(
+                                    "Open on your phone (same Wi-Fi): {mobile_url}"
+                                ))
+                                .clicked()
+                            {
+                                if let Some(cb) = self.clipboard.as_mut() {
+                                    let _ = cb.set_text(mobile_url.clone());
+                                }
+                                self.protocol_status = Some(format!("📱 {mobile_url}"));
                             }
-                            self.protocol_status = Some(format!("📱 {mobile_url}"));
-                        }
+                            if ui
+                                .add_sized([38.0, 26.0], egui::Button::new("QR"))
+                                .on_hover_text("Show offline QR code to scan with your phone")
+                                .clicked()
+                            {
+                                self.show_qr_modal = true;
+                            }
+                        });
                         if ui
                             .add_sized(
                                 [ui.available_width(), 26.0],
@@ -2213,6 +2225,56 @@ impl eframe::App for RustIdmApp {
                         }
                         if ui.button("Cancel").clicked() {
                             self.show_batch_modal = false;
+                        }
+                    });
+                });
+        }
+
+        // Offline Phone QR Code Modal
+        if self.show_qr_modal {
+            let url = self.cached_mobile_url.clone();
+            egui::Window::new("Scan to Open Mobile PWA (Offline QR)")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new(&url).small().color(TEXT_SECONDARY));
+                        ui.add_space(8.0);
+                        match qrcode::QrCode::new(url.as_bytes()) {
+                            Ok(code) => {
+                                let width = code.width();
+                                let quiet = 2usize;
+                                let scale = 6.0_f32;
+                                let total = (width + quiet * 2) as f32 * scale;
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(total, total),
+                                    egui::Sense::hover(),
+                                );
+                                let painter = ui.painter();
+                                painter.rect_filled(rect, 6.0, egui::Color32::WHITE);
+                                let colors = code.to_colors();
+                                for y in 0..width {
+                                    for x in 0..width {
+                                        if colors[y * width + x] == qrcode::Color::Dark {
+                                            let px = rect.left() + (x + quiet) as f32 * scale;
+                                            let py = rect.top() + (y + quiet) as f32 * scale;
+                                            let cell = egui::Rect::from_min_size(
+                                                egui::pos2(px, py),
+                                                egui::vec2(scale, scale),
+                                            );
+                                            painter.rect_filled(cell, 0.0, egui::Color32::BLACK);
+                                        }
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                ui.label(format!("QR error: {e}"));
+                            }
+                        }
+                        ui.add_space(8.0);
+                        if ui.button("Close").clicked() {
+                            self.show_qr_modal = false;
                         }
                     });
                 });

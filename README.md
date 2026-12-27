@@ -4,7 +4,7 @@
 
 <br />
 
-<a href="https://github.com/houssem2055/rust-idm/releases"><img src="assets/badges/release.svg" alt="Release v0.3.2" height="28" /></a>
+<a href="https://github.com/houssem2055/rust-idm/releases"><img src="assets/badges/release.svg" alt="Release v0.10.0" height="28" /></a>
 <a href="https://github.com/houssem2055/rust-idm/actions"><img src="assets/badges/ci.svg" alt="CI Build Win Mac Linux" height="28" /></a>
 <a href="LICENSE"><img src="assets/badges/license.svg" alt="License MIT" height="28" /></a>
 <a href="https://www.rust-lang.org/"><img src="assets/badges/rust.svg" alt="Rust 1.101+" height="28" /></a>
@@ -41,7 +41,7 @@ Multi-segment HTTP/HTTPS acceleration • Native BitTorrent (`magnet:` & `.torre
 | **Native BitTorrent (`librqbit`)** | Lazy-loaded pure-Rust BitTorrent engine supporting **`magnet:?` links**, local **`.torrent` files**, and remote `.torrent` URLs with live **peers, ↓/↑ speeds, info hash, pause/resume**, and disk delete. |
 | **Browser Auto-Capture (`v1.1.2 / v1.1.3`)** | Submitted to **Microsoft Edge Add-ons** (`gfeeojlehkiajmhaipjdbndhlkfknafe`, auto-registered in MSI), **Firefox AMO** (`rustidm-pro@houssem2055.github.io`), and **Opera Add-ons** (`hiboddjmocppanomajpbacgidgfcjlfp`). |
 | **Android App + Mobile PWA** | Built-in Wi-Fi **Mobile PWA** (20 languages + RTL) plus a native **Android App (`RustIDM-Pro-Android.apk`)** with **Share Sheet** support and Play Store AAB signing workflow. |
-| **IDM-Style UX & Bulk Control** | **Multi-Select** (`Checkbox`, `Ctrl+Click`, `☑ All / ☐ None`) for bulk Resume/Pause/Delete, **Confirm Before Download** modal, **Desktop Toast Notifications**, Clipboard Monitor, and **`rustidm://`** protocol handler. |
+| **IDM-Style UX & Bulk Control** | **Multi-Select** (`Checkbox`, `Ctrl+Click`, `☑ All / ☐ None`), **Keyboard Shortcuts** (`Ctrl+N`, `Ctrl+A`, `Delete`, `Space`), **SortBy** dropdown, **Auto-Extract `.zip`**, **Embed Video Thumb/Meta**, **Import/Export JSON & CSV**, **Rollback Update** (`.bak`), **Proxy** (HTTP/HTTPS + `yt-dlp` SOCKS5), **`cookies.txt`**, **Night Schedule**, **Offline QR Code** for Mobile PWA, **Confirm Before Download** modal, **Desktop Toast Notifications**, Clipboard Monitor, and **`rustidm://`** protocol handler. |
 | **Deep Sleep & Efficiency** | **Single-Instance guard**, zero-repaint idle state, and Windows working-set trim drop background usage from `102% CPU` down to **`~1.2%` of 1 core & `~19 MB` RAM**. |
 | **Automation Ready** | Ships with **`rust-idm-cli`** for terminal/scripting and **`rust-idm-mcp`** (JSON-RPC 2.0 over stdio) for AI agents. |
 | **Cross-Platform** | Automated CI builds & native installers for **Windows x64/ARM64 (`.msi`)**, **macOS Apple Silicon & Intel (`.dmg`)**, **Linux (`.deb`, `.AppImage`, `.tar.gz`)**, and **Android (`.apk`)**. |

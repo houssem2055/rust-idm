@@ -204,6 +204,66 @@ impl DownloadManager {
         }
     }
 
+    /// Spawns a lightweight background loop (sleeps 30s) that enforces `Night Schedule`.
+    /// When inside `[start, end)`, starts queued items (respecting `max_concurrent`).
+    /// When transitioning outside the window, pauses active downloads.
+    pub fn start_scheduler_loop(&self) {
+        let mgr = self.clone();
+        self.runtime.spawn(async move {
+            use chrono::Timelike;
+            let mut was_in_window: Option<bool> = None;
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                if !mgr.schedule_enabled.load(Ordering::Relaxed) {
+                    was_in_window = None;
+                    continue;
+                }
+                let hour = chrono::Local::now().hour();
+                let start = mgr.schedule_start_hour.load(Ordering::Relaxed) as u32;
+                let end = mgr.schedule_end_hour.load(Ordering::Relaxed) as u32;
+                let in_window = Self::is_within_schedule(hour, start, end);
+
+                if in_window {
+                    let max_c = mgr.max_concurrent.load(Ordering::Relaxed);
+                    let to_start: Vec<String> = {
+                        let guard = mgr.items.read().await;
+                        let active = guard
+                            .iter()
+                            .filter(|i| i.status == DownloadStatus::Downloading)
+                            .count();
+                        let slots = if max_c == 0 {
+                            usize::MAX
+                        } else {
+                            max_c.saturating_sub(active)
+                        };
+                        guard
+                            .iter()
+                            .filter(|i| i.status == DownloadStatus::Queued)
+                            .take(slots)
+                            .map(|i| i.id.clone())
+                            .collect()
+                    };
+                    for id in to_start {
+                        mgr.start_download(id);
+                    }
+                } else if was_in_window == Some(true) {
+                    let to_pause: Vec<String> = {
+                        let guard = mgr.items.read().await;
+                        guard
+                            .iter()
+                            .filter(|i| i.status == DownloadStatus::Downloading)
+                            .map(|i| i.id.clone())
+                            .collect()
+                    };
+                    for id in to_pause {
+                        mgr.pause_download(&id);
+                    }
+                }
+                was_in_window = Some(in_window);
+            }
+        });
+    }
+
     pub async fn save_state(&self) {
         let snapshot = {
             let guard = self.items.read().await;

@@ -4355,6 +4355,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26c301690eb006f320690710c034b16ae9951e083276b5c0adc6dce26be3d1ae"
 
 [[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
+
+[[package]]
 name = "quanta"
 version = "0.12.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4832,7 +4838,7 @@ dependencies = [
 
 [[package]]
 name = "rust-idm"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4842,6 +4848,7 @@ dependencies = [
  "egui",
  "futures-util",
  "librqbit",
+ "qrcode",
  "reqwest 0.12.28",
  "rfd",
  "serde",

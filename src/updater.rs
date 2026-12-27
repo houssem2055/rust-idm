@@ -112,6 +112,173 @@ pub async fn check_for_update() -> Result<Option<UpdateInfo>, String> {
     }))
 }
 
+/// Downloads the platform `.zip` release archive, extracts it to a temp folder,
+/// launches a detached helper script that replaces the running executable(s),
+/// restarts RustIDM Pro, and exits the current process cleanly.
+pub async fn download_and_install_update(asset_url: &str) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .user_agent("RustIDM-Updater/1.0")
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .map_err(|e| format!("Client error: {e}"))?;
+
+    let resp = client
+        .get(asset_url)
+        .send()
+        .await
+        .map_err(|e| format!("Download failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Download HTTP {}", resp.status()));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Read error: {e}"))?;
+
+    let stage_dir = std::env::temp_dir().join("rustidm_auto_update");
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    std::fs::create_dir_all(&stage_dir).map_err(|e| format!("Temp dir error: {e}"))?;
+
+    let zip_path = stage_dir.join("update.zip");
+    let extract_dir = stage_dir.join("extracted");
+    std::fs::create_dir_all(&extract_dir).map_err(|e| format!("Extract dir error: {e}"))?;
+    std::fs::write(&zip_path, &bytes).map_err(|e| format!("Write zip error: {e}"))?;
+
+    extract_zip(&zip_path, &extract_dir)?;
+
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("Cannot locate current exe: {e}"))?;
+    let install_dir = current_exe
+        .parent()
+        .ok_or_else(|| "Cannot locate install folder".to_string())?
+        .to_path_buf();
+
+    launch_replace_and_restart(&extract_dir, &install_dir, &current_exe, &stage_dir)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn extract_zip(zip_path: &std::path::Path, extract_dir: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let cmd = format!(
+        "Expand-Archive -Force -Path '{}' -DestinationPath '{}'",
+        zip_path.to_string_lossy().replace('\'', "''"),
+        extract_dir.to_string_lossy().replace('\'', "''")
+    );
+    let out = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &cmd,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Expand-Archive failed: {e}"))?;
+
+    if !out.status.success() {
+        return Err(format!(
+            "Extract failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn extract_zip(zip_path: &std::path::Path, extract_dir: &std::path::Path) -> Result<(), String> {
+    let out = std::process::Command::new("unzip")
+        .args([
+            "-o",
+            &zip_path.to_string_lossy(),
+            "-d",
+            &extract_dir.to_string_lossy(),
+        ])
+        .output()
+        .map_err(|e| format!("unzip failed: {e}"))?;
+
+    if !out.status.success() {
+        return Err(format!(
+            "Extract failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn launch_replace_and_restart(
+    extract_dir: &std::path::Path,
+    install_dir: &std::path::Path,
+    current_exe: &std::path::Path,
+    stage_dir: &std::path::Path,
+) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let script_path = stage_dir.join("apply_update.bat");
+    let script = format!(
+        "@echo off\r\n\
+         timeout /t 2 /nobreak >nul\r\n\
+         xcopy /Y /E /I \"{}\\*\" \"{}\" >nul\r\n\
+         start \"\" \"{}\"\r\n\
+         rmdir /S /Q \"{}\"\r\n",
+        extract_dir.to_string_lossy(),
+        install_dir.to_string_lossy(),
+        current_exe.to_string_lossy(),
+        stage_dir.to_string_lossy()
+    );
+    std::fs::write(&script_path, script).map_err(|e| format!("Script write error: {e}"))?;
+
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", "/min", &script_path.to_string_lossy()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Failed to launch updater script: {e}"))?;
+
+    std::process::exit(0);
+}
+
+#[cfg(not(windows))]
+fn launch_replace_and_restart(
+    extract_dir: &std::path::Path,
+    install_dir: &std::path::Path,
+    current_exe: &std::path::Path,
+    stage_dir: &std::path::Path,
+) -> Result<(), String> {
+    let script_path = stage_dir.join("apply_update.sh");
+    let script = format!(
+        "#!/bin/sh\n\
+         sleep 2\n\
+         cp -rf \"{}\"/* \"{}/\"\n\
+         chmod +x \"{}\"\n\
+         \"{}\" &\n\
+         rm -rf \"{}\"\n",
+        extract_dir.to_string_lossy(),
+        install_dir.to_string_lossy(),
+        current_exe.to_string_lossy(),
+        current_exe.to_string_lossy(),
+        stage_dir.to_string_lossy()
+    );
+    std::fs::write(&script_path, script).map_err(|e| format!("Script write error: {e}"))?;
+    let _ = std::process::Command::new("chmod")
+        .args(["+x", &script_path.to_string_lossy()])
+        .status();
+
+    std::process::Command::new("sh")
+        .arg(&script_path)
+        .spawn()
+        .map_err(|e| format!("Failed to launch updater script: {e}"))?;
+
+    std::process::exit(0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

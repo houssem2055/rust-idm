@@ -976,16 +976,18 @@ impl eframe::App for RustIdmApp {
                                             }
                                             if let Some(asset_url) = &upd.asset_url {
                                                 let dl_btn = egui::Button::new(
-                                                    egui::RichText::new("Download Update")
+                                                    egui::RichText::new("🚀 Auto-Update Now")
+                                                        .strong()
                                                         .color(egui::Color32::WHITE),
                                                 )
                                                 .fill(STATUS_SUCCESS);
                                                 if ui.add(dl_btn).clicked() {
-                                                    self.manager.add_download(
+                                                    if let Ok(mut st) = self.update_status.lock() {
+                                                        *st = Some("Downloading & installing update...".to_string());
+                                                    }
+                                                    spawn_auto_install(
                                                         asset_url.clone(),
-                                                        self.new_save_dir.clone(),
-                                                        upd.asset_name.clone(),
-                                                        8,
+                                                        self.update_status.clone(),
                                                     );
                                                     self.update_dismissed = true;
                                                 }
@@ -1646,6 +1648,23 @@ fn draw_brand_logo(ui: &mut egui::Ui, size: f32) {
         [egui::pos2(c.x - s * 0.24, c.y + s * 0.28), egui::pos2(c.x + s * 0.24, c.y + s * 0.28)],
         egui::Stroke::new(2.8_f32, STATUS_SUCCESS),
     );
+}
+
+fn spawn_auto_install(asset_url: String, update_status: Arc<Mutex<Option<String>>>) {
+    std::thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+        if let Err(e) = rt.block_on(updater::download_and_install_update(&asset_url)) {
+            if let Ok(mut s) = update_status.lock() {
+                *s = Some(format!("Update failed: {e}"));
+            }
+        }
+    });
 }
 
 fn spawn_update_check(

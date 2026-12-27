@@ -1,5 +1,6 @@
 use crate::models::{is_torrent_source, DownloadItem, DownloadKind, DownloadStatus, SegmentState};
 use crate::notify;
+use crate::resolvers::{self, ResolvedSource};
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use futures_util::StreamExt;
@@ -488,6 +489,69 @@ impl DownloadManager {
         num_threads: usize,
     ) -> Result<()> {
         let _ = std::fs::create_dir_all(&save_dir);
+
+        // Resolve share links (Google Drive, Dropbox, OneDrive, MediaFire, GitHub),
+        // video sites (yt-dlp), and MEGA links.
+        let resolved = match resolvers::resolve_url_async(&self.client, &url).await {
+            Ok(r) => r,
+            Err(e) => {
+                let fallback_name = custom_filename
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| extract_filename_from_url(&url));
+                let item = DownloadItem {
+                    id: Uuid::new_v4().to_string(),
+                    url,
+                    filename: sanitize_filename(&fallback_name),
+                    save_dir,
+                    total_size: None,
+                    supports_ranges: false,
+                    num_threads: 1,
+                    segments: vec![],
+                    status: DownloadStatus::Error(format!("Link resolve failed: {e}")),
+                    created_at: Utc::now(),
+                    completed_at: None,
+                    kind: DownloadKind::Http,
+                    downloaded_override: 0,
+                    info_hash: None,
+                    speed_bps: 0.0,
+                    upload_speed_bps: 0.0,
+                    peers: 0,
+                    eta_seconds: None,
+                };
+                self.items.write().await.insert(0, item);
+                self.save_state().await;
+                return Err(e);
+            }
+        };
+
+        let url = match resolved {
+            ResolvedSource::DirectHttp(direct) => direct,
+            ResolvedSource::VideoYtDlp(video_url) => {
+                return self
+                    .run_external_downloader(
+                        video_url,
+                        save_dir,
+                        custom_filename,
+                        "yt-dlp",
+                        &["yt-dlp"],
+                        "Install yt-dlp to download videos (e.g. winget install yt-dlp.yt-dlp)",
+                    )
+                    .await;
+            }
+            ResolvedSource::MegaLink(mega_url) => {
+                return self
+                    .run_external_downloader(
+                        mega_url,
+                        save_dir,
+                        custom_filename,
+                        "MEGA",
+                        &["mega-get", "megadl"],
+                        "Install MEGAcmd or megatools to download MEGA links",
+                    )
+                    .await;
+            }
+        };
+
         let probe = match self.probe_url(&url).await {
             Ok(p) => p,
             Err(e) => {
@@ -555,6 +619,110 @@ impl DownloadManager {
         self.save_state().await;
         self.start_download(id);
         Ok(())
+    }
+
+    async fn run_external_downloader(
+        &self,
+        url: String,
+        save_dir: PathBuf,
+        custom_filename: Option<String>,
+        label: &'static str,
+        candidates: &[&'static str],
+        install_hint: &'static str,
+    ) -> Result<()> {
+        let id = Uuid::new_v4().to_string();
+        let display_name = custom_filename
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("{label} — {}", extract_filename_from_url(&url)));
+
+        let item = DownloadItem {
+            id: id.clone(),
+            url: url.clone(),
+            filename: sanitize_filename(&display_name),
+            save_dir: save_dir.clone(),
+            total_size: None,
+            supports_ranges: false,
+            num_threads: 1,
+            segments: vec![],
+            status: DownloadStatus::Downloading,
+            created_at: Utc::now(),
+            completed_at: None,
+            kind: DownloadKind::Http,
+            downloaded_override: 0,
+            info_hash: None,
+            speed_bps: 0.0,
+            upload_speed_bps: 0.0,
+            peers: 0,
+            eta_seconds: None,
+        };
+
+        self.items.write().await.insert(0, item);
+        self.save_state().await;
+
+        let url_c = url.clone();
+        let dir_c = save_dir.clone();
+        let candidates_owned: Vec<String> = candidates.iter().map(|s| s.to_string()).collect();
+
+        let result = tokio::task::spawn_blocking(move || -> Result<()> {
+            for tool in &candidates_owned {
+                let mut cmd = std::process::Command::new(tool);
+                if tool == "yt-dlp" {
+                    let tmpl = dir_c.join("%(title)s.%(ext)s");
+                    cmd.args(["-o", &tmpl.to_string_lossy(), &url_c]);
+                } else if tool == "megadl" {
+                    cmd.args(["--path", &dir_c.to_string_lossy(), &url_c]);
+                } else {
+                    // mega-get <url> <dir>
+                    cmd.arg(&url_c).arg(&dir_c);
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+                }
+                match cmd.output() {
+                    Ok(out) if out.status.success() => return Ok(()),
+                    Ok(out) => {
+                        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        return Err(anyhow!(
+                            "{tool} exited with {}: {}",
+                            out.status,
+                            if stderr.is_empty() { "unknown error" } else { &stderr }
+                        ));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(anyhow!("{tool} failed to start: {e}")),
+                }
+            }
+            Err(anyhow!("{install_hint}"))
+        })
+        .await
+        .context("External downloader join error")?;
+
+        match result {
+            Ok(()) => {
+                let mut guard = self.items.write().await;
+                if let Some(it) = guard.iter_mut().find(|i| i.id == id) {
+                    it.status = DownloadStatus::Completed;
+                    it.completed_at = Some(Utc::now());
+                    it.eta_seconds = Some(0);
+                }
+                drop(guard);
+                self.save_state().await;
+                if self.notifications_enabled.load(Ordering::Relaxed) {
+                    notify::send_notification(&format!("{label} Completed"), &display_name);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                let msg = format!("{e}");
+                self.finish_with_error(&id, msg.clone()).await;
+                if self.notifications_enabled.load(Ordering::Relaxed) {
+                    notify::send_notification(&format!("{label} Error"), &msg);
+                }
+                Err(e)
+            }
+        }
     }
 
     async fn probe_url(&self, url: &str) -> Result<ProbeInfo> {

@@ -33,6 +33,8 @@ Multi-segment HTTP/HTTPS acceleration • Native BitTorrent (`magnet:` & `.torre
 | Category | What's Included |
 | :--- | :--- |
 | **Multi-Segment HTTP Engine** | Splits downloads into up to **16 parallel connections** via HTTP `Range` requests with automatic fallback, per-segment progress bars, smoothed speed, ETA, and global speed limiter (`512 KB/s` → `Unlimited`). |
+| **Smart Link Resolvers** | Automatic direct-link conversion for **Google Drive**, **Dropbox**, **OneDrive**, **MediaFire**, and **GitHub** blob links (`src/resolvers.rs`). |
+| **MEGA & Video Sites** | Supports **MEGA (`mega.nz`)** links (via `mega-get` / `megadl`) and video platforms — **YouTube, TikTok, Instagram, X/Twitter, Vimeo, Facebook, Twitch, Dailymotion** (via `yt-dlp`, if installed). |
 | **Native BitTorrent (`librqbit`)** | Lazy-loaded pure-Rust BitTorrent engine supporting **`magnet:?` links**, local **`.torrent` files**, and remote `.torrent` URLs with live **peers, ↓/↑ speeds, info hash, pause/resume**, and disk delete. |
 | **Browser Auto-Capture (`v1.1.2`)** | Manifest V3 extension for **Chrome, Edge, Brave & Opera** using `onDeterminingFilename` + pause-before-handoff, right-click **"Download with RustIDM Pro"** context menu, manual URL/magnet sender, and diagnostics popup. |
 | **Mobile PWA Remote** | Built-in responsive **Progressive Web App** served over your local Wi-Fi (`http://<PC_IP>:45678`). Install it on **Android** or **iPhone** to add links/magnets and pause/resume/delete downloads from your couch. |

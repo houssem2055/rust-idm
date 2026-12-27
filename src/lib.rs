@@ -6,3 +6,4 @@ pub mod models;
 pub mod notify;
 pub mod resolvers;
 pub mod server;
+pub mod updater;

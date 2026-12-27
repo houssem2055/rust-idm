@@ -4,6 +4,7 @@ use rust_idm::models::{
     format_bytes, format_eta, format_speed, is_torrent_source, DownloadItem, DownloadStatus,
 };
 use rust_idm::server::{PendingDownload, LISTEN_PORT};
+use rust_idm::updater::{self, UpdateInfo, CURRENT_VERSION};
 use crate::TrayHandles;
 use eframe::egui;
 use std::collections::HashSet;
@@ -119,6 +120,11 @@ pub struct RustIdmApp {
     // Incoming download confirmation modal
     pending_modal: Option<PendingDownload>,
     pending_filename_input: String,
+
+    // Auto-updater
+    available_update: Arc<Mutex<Option<UpdateInfo>>>,
+    update_status: Arc<Mutex<Option<String>>>,
+    update_dismissed: bool,
 }
 
 impl RustIdmApp {
@@ -137,6 +143,15 @@ impl RustIdmApp {
             .as_mut()
             .and_then(|cb| cb.get_text().ok())
             .unwrap_or_default();
+        let available_update = Arc::new(Mutex::new(None));
+        let update_status = Arc::new(Mutex::new(None));
+        spawn_update_check(
+            available_update.clone(),
+            update_status.clone(),
+            manager.notifications_enabled.clone(),
+            false,
+        );
+
         Self {
             manager,
             auto_capture_enabled,
@@ -173,6 +188,9 @@ impl RustIdmApp {
             delete_disk_file: false,
             pending_modal: None,
             pending_filename_input: String::new(),
+            available_update,
+            update_status,
+            update_dismissed: false,
         }
     }
 
@@ -730,6 +748,31 @@ impl eframe::App for RustIdmApp {
                             }
                             self.protocol_status = Some(format!("📱 {mobile_url}"));
                         }
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 26.0],
+                                egui::Button::new("🔄 Check for Updates"),
+                            )
+                            .on_hover_text(format!("Current version: v{CURRENT_VERSION}"))
+                            .clicked()
+                        {
+                            self.update_dismissed = false;
+                            if let Ok(mut st) = self.update_status.lock() {
+                                *st = Some("Checking GitHub...".to_string());
+                            }
+                            spawn_update_check(
+                                self.available_update.clone(),
+                                self.update_status.clone(),
+                                self.manager.notifications_enabled.clone(),
+                                true,
+                            );
+                        }
+                        if let Ok(st_guard) = self.update_status.lock() {
+                            if let Some(st) = st_guard.as_ref() {
+                                ui.add_space(2.0);
+                                ui.label(egui::RichText::new(st).size(10.0).color(STATUS_SUCCESS));
+                            }
+                        }
                         if let Some(st) = &self.protocol_status {
                             ui.add_space(2.0);
                             ui.label(egui::RichText::new(st).size(10.0).color(ACCENT_CYAN));
@@ -901,6 +944,62 @@ impl eframe::App for RustIdmApp {
                     .inner_margin(egui::Margin::same(18.0)),
             )
             .show(ctx, |ui| {
+                // Auto-Update Available Banner
+                let upd_opt = self
+                    .available_update
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone());
+                if !self.update_dismissed {
+                    if let Some(upd) = upd_opt {
+                        egui::Frame::none()
+                            .fill(BG_SURFACE)
+                            .stroke(egui::Stroke::new(1.5_f32, STATUS_SUCCESS))
+                            .rounding(8.0)
+                            .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "🚀 Update available: RustIDM Pro v{} (current v{CURRENT_VERSION})",
+                                            upd.version
+                                        ))
+                                        .strong()
+                                        .color(STATUS_SUCCESS),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.button("✕").clicked() {
+                                                self.update_dismissed = true;
+                                            }
+                                            if ui.button("Release Page").clicked() {
+                                                open_url(&upd.html_url);
+                                            }
+                                            if let Some(asset_url) = &upd.asset_url {
+                                                let dl_btn = egui::Button::new(
+                                                    egui::RichText::new("Download Update")
+                                                        .color(egui::Color32::WHITE),
+                                                )
+                                                .fill(STATUS_SUCCESS);
+                                                if ui.add(dl_btn).clicked() {
+                                                    self.manager.add_download(
+                                                        asset_url.clone(),
+                                                        self.new_save_dir.clone(),
+                                                        upd.asset_name.clone(),
+                                                        8,
+                                                    );
+                                                    self.update_dismissed = true;
+                                                }
+                                            }
+                                        },
+                                    );
+                                });
+                            });
+                        ui.add_space(10.0);
+                    }
+                }
+
                 // Clipboard URL Detected Banner
                 if let Some(clip_url) = self.clipboard_banner_url.clone() {
                     egui::Frame::none()
@@ -1549,6 +1648,71 @@ fn draw_brand_logo(ui: &mut egui::Ui, size: f32) {
         [egui::pos2(c.x - s * 0.24, c.y + s * 0.28), egui::pos2(c.x + s * 0.24, c.y + s * 0.28)],
         egui::Stroke::new(2.8_f32, STATUS_SUCCESS),
     );
+}
+
+fn spawn_update_check(
+    available_update: Arc<Mutex<Option<UpdateInfo>>>,
+    update_status: Arc<Mutex<Option<String>>>,
+    notifications_enabled: Arc<AtomicBool>,
+    manual: bool,
+) {
+    std::thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+        match rt.block_on(updater::check_for_update()) {
+            Ok(Some(info)) => {
+                let ver = info.version.clone();
+                if let Ok(mut g) = available_update.lock() {
+                    *g = Some(info);
+                }
+                if let Ok(mut s) = update_status.lock() {
+                    *s = Some(format!("✓ Update v{ver} available"));
+                }
+                if notifications_enabled.load(Ordering::Relaxed) {
+                    rust_idm::notify::send_notification(
+                        "RustIDM Pro Update Available",
+                        &format!("Version v{ver} is ready to download!"),
+                    );
+                }
+            }
+            Ok(None) => {
+                if manual {
+                    if let Ok(mut s) = update_status.lock() {
+                        *s = Some(format!("✓ Up to date (v{CURRENT_VERSION})"));
+                    }
+                }
+            }
+            Err(e) => {
+                if manual {
+                    if let Ok(mut s) = update_status.lock() {
+                        *s = Some(format!("Check failed: {e}"));
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn open_url(url: &str) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
 }
 
 fn lang_state_path() -> PathBuf {

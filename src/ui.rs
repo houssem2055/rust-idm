@@ -2432,14 +2432,44 @@ impl eframe::App for RustIdmApp {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.set_width(480.0);
-                    ui.label("URL (HTTP / Magnet / .torrent / MEGA / Drive / YouTube / TikTok...):");
+                    ui.set_width(540.0);
+                    let trimmed_preview = self.new_url.trim();
+                    let (kind_lbl, kind_bg, kind_fg) = if trimmed_preview.is_empty() {
+                        ("HTTP / Video / Torrent / FTP", BG_SURFACE, TEXT_SECONDARY)
+                    } else if rust_idm::resolvers::is_video_url(trimmed_preview) {
+                        ("Video / Audio (yt-dlp)", egui::Color32::from_rgb(72, 26, 31), STATUS_ERROR)
+                    } else if is_torrent_source(trimmed_preview) {
+                        ("BitTorrent", egui::Color32::from_rgb(51, 36, 88), ACCENT_TORRENT)
+                    } else if DownloadManager::is_ftp_url(trimmed_preview) {
+                        ("FTP / FTPS", egui::Color32::from_rgb(27, 50, 94), ACCENT_CYAN)
+                    } else {
+                        ("Direct HTTP", egui::Color32::from_rgb(27, 50, 94), ACCENT_PRIMARY)
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Download URL").strong().size(12.0).color(TEXT_SECONDARY));
+                        egui::Frame::none()
+                            .fill(kind_bg)
+                            .rounding(6.0)
+                            .inner_margin(egui::Margin::symmetric(8.0, 2.0))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(kind_lbl).size(10.0).strong().color(kind_fg));
+                            });
+                    });
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.new_url)
-                                .hint_text("https://..., magnet:?..., mega.nz/..., youtube.com/...")
-                                .desired_width(350.0),
+                                .hint_text("https://..., magnet:?..., ftp://..., youtube.com/...")
+                                .desired_width(355.0),
                         );
+                        if ui.button("Paste").on_hover_text("Paste URL from clipboard").clicked() {
+                            if let Some(cb) = self.clipboard.as_mut() {
+                                if let Ok(txt) = cb.get_text() {
+                                    self.new_url = txt.trim().to_string();
+                                    self.url_error = None;
+                                }
+                            }
+                        }
                         if ui.button("Browse .torrent").clicked() {
                             if let Some(path) = rfd::FileDialog::new()
                                 .add_filter("Torrent Files", &["torrent"])
@@ -2451,21 +2481,23 @@ impl eframe::App for RustIdmApp {
                         }
                     });
 
-                    ui.add_space(6.0);
-                    ui.label("Custom Filename (optional):");
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Custom Filename (optional)").strong().size(12.0).color(TEXT_SECONDARY));
+                    ui.add_space(3.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.new_filename)
                             .hint_text("Leave empty to auto-detect")
                             .desired_width(f32::INFINITY),
                     );
 
-                    ui.add_space(6.0);
-                    ui.label("Save Directory:");
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Save Directory").strong().size(12.0).color(TEXT_SECONDARY));
+                    ui.add_space(3.0);
                     ui.horizontal(|ui| {
                         let mut dir_str = self.new_save_dir.to_string_lossy().to_string();
                         ui.add_enabled(
                             false,
-                            egui::TextEdit::singleline(&mut dir_str).desired_width(350.0),
+                            egui::TextEdit::singleline(&mut dir_str).desired_width(452.0),
                         );
                         if ui.button("Browse...").clicked() {
                             if let Some(folder) = rfd::FileDialog::new().pick_folder() {
@@ -2475,28 +2507,47 @@ impl eframe::App for RustIdmApp {
                     });
 
                     if rust_idm::resolvers::is_video_url(&self.new_url) {
-                        ui.add_space(6.0);
+                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new("Format & Quality").strong().size(12.0).color(TEXT_SECONDARY));
+                        ui.add_space(4.0);
+                        let sizes_snap = self
+                            .format_sizes
+                            .lock()
+                            .ok()
+                            .filter(|_| self.format_sizes_url == self.new_url.trim())
+                            .map(|g| g.clone())
+                            .unwrap_or_default();
                         ui.horizontal(|ui| {
-                            ui.label("Format / Quality:");
-                            let sizes_snap = self
-                                .format_sizes
-                                .lock()
-                                .ok()
-                                .filter(|_| self.format_sizes_url == self.new_url.trim())
-                                .map(|g| g.clone())
-                                .unwrap_or_default();
                             for (lbl, preset) in [
                                 ("Best", MediaFormat::Best),
+                                ("4K", MediaFormat::Mp4_4k),
                                 ("1080p", MediaFormat::Mp4_1080p),
                                 ("720p", MediaFormat::Mp4_720p),
                                 ("MP3", MediaFormat::Mp3Audio),
+                                ("FLAC", MediaFormat::FlacAudio),
                             ] {
-                                if ui.selectable_label(self.new_media_format == preset, lbl).clicked() {
+                                let active = self.new_media_format == preset;
+                                let btn = egui::Button::new(
+                                    egui::RichText::new(lbl)
+                                        .size(11.5)
+                                        .strong()
+                                        .color(if active { ACCENT_CYAN } else { TEXT_PRIMARY }),
+                                )
+                                .fill(if active { egui::Color32::from_rgb(27, 50, 94) } else { BG_CARD })
+                                .stroke(egui::Stroke::new(
+                                    if active { 1.2_f32 } else { 1.0_f32 },
+                                    if active { ACCENT_PRIMARY } else { BORDER_SUBTLE },
+                                ))
+                                .rounding(7.0);
+                                if ui.add_sized([78.0, 28.0], btn).clicked() {
                                     self.new_media_format = preset;
                                 }
                             }
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
                             egui::ComboBox::from_id_salt("new_media_format")
-                                .width(265.0)
+                                .width(360.0)
                                 .selected_text(format_with_size(self.new_media_format, &sizes_snap))
                                 .show_ui(ui, |ui| {
                                     for &fmt in MediaFormat::ALL {
@@ -2511,9 +2562,9 @@ impl eframe::App for RustIdmApp {
                             if ui
                                 .add_enabled(
                                     !loading,
-                                    egui::Button::new(if loading { "Loading..." } else { "Sizes" }),
+                                    egui::Button::new(if loading { "Loading..." } else { "Fetch Sizes" }),
                                 )
-                                .on_hover_text("Fetch estimated download sizes for each format")
+                                .on_hover_text("Fetch exact download sizes for each format via yt-dlp")
                                 .clicked()
                             {
                                 let u = self.new_url.trim().to_string();
@@ -2525,6 +2576,7 @@ impl eframe::App for RustIdmApp {
                                 );
                             }
                         });
+                        ui.add_space(4.0);
                         let mut subs_on = self.manager.auto_subtitles.load(Ordering::Relaxed);
                         if ui
                             .checkbox(&mut subs_on, "Download Subtitles (.srt — ar, en, fr)")
@@ -2535,23 +2587,34 @@ impl eframe::App for RustIdmApp {
                                 .store(subs_on, Ordering::Relaxed);
                         }
                     } else {
-                        ui.add_space(6.0);
+                        ui.add_space(10.0);
                         ui.horizontal(|ui| {
-                            ui.label("Connections (Threads):");
+                            ui.label(egui::RichText::new("Connections (Threads):").color(TEXT_SECONDARY));
                             ui.add(egui::Slider::new(&mut self.new_threads, 1..=16));
                         });
                     }
 
                     if let Some(err) = &self.url_error {
+                        ui.add_space(4.0);
                         ui.colored_label(STATUS_ERROR, err);
                     }
 
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Start Download").clicked() {
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let start_btn = egui::Button::new(
+                            egui::RichText::new("Start Download")
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(ACCENT_PRIMARY)
+                        .rounding(8.0);
+                        if ui.add_sized([132.0, 32.0], start_btn).clicked() {
                             let trimmed = self.new_url.trim().to_string();
                             let valid = trimmed.starts_with("http://")
                                 || trimmed.starts_with("https://")
+                                || DownloadManager::is_ftp_url(&trimmed)
                                 || is_torrent_source(&trimmed);
                             if valid {
                                 let custom = if self.new_filename.trim().is_empty() {
@@ -2572,7 +2635,7 @@ impl eframe::App for RustIdmApp {
                                 self.show_add_modal = false;
                             } else {
                                 self.url_error = Some(
-                                    "Please enter a valid http://, https://, magnet: link, or .torrent path.".to_string(),
+                                    "Please enter a valid http://, https://, ftp://, magnet: link, or .torrent path.".to_string(),
                                 );
                             }
                         }

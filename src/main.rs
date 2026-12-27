@@ -272,7 +272,7 @@ fn main() -> eframe::Result<()> {
             let vis_show = is_visible_flag.clone();
             let show_flag = show_window_flag.clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_millis(400));
+                std::thread::sleep(std::time::Duration::from_millis(800));
                 if show_flag.swap(false, Ordering::Relaxed) {
                     vis_show.store(true, Ordering::Relaxed);
                     show_main_window_by_pid();

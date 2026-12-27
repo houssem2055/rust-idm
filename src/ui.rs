@@ -238,7 +238,7 @@ impl eframe::App for RustIdmApp {
                 self.deep_sleep_trimmed = true;
                 trim_working_set();
             }
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(1000));
             return;
         }
         self.deep_sleep_trimmed = false;

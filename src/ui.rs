@@ -193,6 +193,12 @@ pub struct RustIdmApp {
     speed_history: VecDeque<f64>,
     last_speed_sample: Instant,
     show_speed_graph: bool,
+
+    // Batch URL modal & Refresh expired link modal
+    show_batch_modal: bool,
+    batch_urls_text: String,
+    refresh_link_id: Option<String>,
+    refresh_link_url: String,
 }
 
 impl RustIdmApp {
@@ -273,6 +279,10 @@ impl RustIdmApp {
             speed_history: VecDeque::with_capacity(60),
             last_speed_sample: Instant::now(),
             show_speed_graph: false,
+            show_batch_modal: false,
+            batch_urls_text: String::new(),
+            refresh_link_id: None,
+            refresh_link_url: String::new(),
         }
     }
 
@@ -466,6 +476,16 @@ impl eframe::App for RustIdmApp {
                                 None,
                             );
                         }
+                    }
+
+                    ui.add_space(4.0);
+
+                    if ui
+                        .add_sized([74.0, 32.0], egui::Button::new("📋 Batch"))
+                        .on_hover_text("Add multiple URLs at once (or import a .txt list)")
+                        .clicked()
+                    {
+                        self.show_batch_modal = true;
                     }
 
                     ui.add_space(4.0);
@@ -1197,7 +1217,39 @@ impl eframe::App for RustIdmApp {
                     }
                     ui.label(egui::RichText::new(&sel.url).size(11.0).color(TEXT_SECONDARY));
                     if let DownloadStatus::Error(err) = &sel.status {
-                        ui.label(egui::RichText::new(format!("Error: {err}")).size(12.0).color(STATUS_ERROR));
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("Error: {err}"))
+                                    .size(12.0)
+                                    .color(STATUS_ERROR),
+                            );
+                            if !sel.is_torrent()
+                                && ui
+                                    .button("🔄 Refresh Link")
+                                    .on_hover_text(
+                                        "Replace expired URL and resume from existing progress",
+                                    )
+                                    .clicked()
+                            {
+                                self.refresh_link_id = Some(sel.id.clone());
+                                self.refresh_link_url = sel.url.clone();
+                            }
+                            if ui
+                                .button("↻ Retry All Failed")
+                                .clicked()
+                            {
+                                self.manager.retry_failed_downloads();
+                            }
+                        });
+                    } else if !sel.is_torrent() && sel.status == DownloadStatus::Paused {
+                        if ui
+                            .button("🔄 Refresh Link")
+                            .on_hover_text("Replace expired URL and resume from existing progress")
+                            .clicked()
+                        {
+                            self.refresh_link_id = Some(sel.id.clone());
+                            self.refresh_link_url = sel.url.clone();
+                        }
                     }
 
                     ui.add_space(8.0);
@@ -1660,6 +1712,15 @@ impl eframe::App for RustIdmApp {
                                 );
                             }
                         });
+                        let mut subs_on = self.manager.auto_subtitles.load(Ordering::Relaxed);
+                        if ui
+                            .checkbox(&mut subs_on, "Download Subtitles (.srt — ar, en, fr)")
+                            .changed()
+                        {
+                            self.manager
+                                .auto_subtitles
+                                .store(subs_on, Ordering::Relaxed);
+                        }
                     } else {
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
@@ -1861,6 +1922,91 @@ impl eframe::App for RustIdmApp {
                 self.pending_modal = None;
                 self.pending_filename_input.clear();
             }
+        }
+
+        // Batch URL Download Modal
+        if self.show_batch_modal {
+            egui::Window::new("Batch Download (Multiple URLs)")
+                .collapsible(false)
+                .resizable(true)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_width(500.0);
+                    ui.label("Paste one URL per line (HTTP, HTTPS, magnet:, .torrent, video):");
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.batch_urls_text)
+                            .desired_rows(8)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("https://example.com/file1.zip\nhttps://example.com/file2.iso"),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Start All").clicked() {
+                            let lines: Vec<String> = self
+                                .batch_urls_text
+                                .lines()
+                                .map(|l| l.trim().to_string())
+                                .filter(|l| {
+                                    l.starts_with("http://")
+                                        || l.starts_with("https://")
+                                        || is_torrent_source(l)
+                                })
+                                .collect();
+                            for u in lines {
+                                self.manager.add_download(
+                                    u,
+                                    self.new_save_dir.clone(),
+                                    None,
+                                    self.new_threads,
+                                );
+                            }
+                            self.batch_urls_text.clear();
+                            self.show_batch_modal = false;
+                        }
+                        if ui.button("Import .txt...").clicked() {
+                            if let Some(file) = rfd::FileDialog::new()
+                                .add_filter("Text files", &["txt"])
+                                .pick_file()
+                            {
+                                if let Ok(content) = std::fs::read_to_string(file) {
+                                    self.batch_urls_text = content;
+                                }
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.show_batch_modal = false;
+                        }
+                    });
+                });
+        }
+
+        // Refresh Expired Link Modal
+        if let Some(ref_id) = self.refresh_link_id.clone() {
+            egui::Window::new("Refresh Expired Download Link")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_width(480.0);
+                    ui.label("Paste the new URL — RustIDM will resume from existing progress:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.refresh_link_url)
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Update & Resume").clicked() {
+                            self.manager
+                                .replace_download_url(&ref_id, self.refresh_link_url.clone());
+                            self.refresh_link_id = None;
+                            self.refresh_link_url.clear();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.refresh_link_id = None;
+                            self.refresh_link_url.clear();
+                        }
+                    });
+                });
         }
 
         // Delete Confirmation Modal (Single or Multi-Select)

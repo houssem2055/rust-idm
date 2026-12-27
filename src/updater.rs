@@ -255,9 +255,12 @@ fn launch_replace_and_restart(
     let script = format!(
         "@echo off\r\n\
          timeout /t 2 /nobreak >nul\r\n\
+         copy /Y \"{}\" \"{}.bak\" >nul\r\n\
          xcopy /Y /E /I \"{}\\*\" \"{}\" >nul\r\n\
          start \"\" \"{}\"\r\n\
          rmdir /S /Q \"{}\"\r\n",
+        current_exe.to_string_lossy(),
+        current_exe.to_string_lossy(),
         extract_dir.to_string_lossy(),
         install_dir.to_string_lossy(),
         current_exe.to_string_lossy(),

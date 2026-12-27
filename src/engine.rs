@@ -92,6 +92,7 @@ pub struct DownloadManager {
     pub notifications_enabled: Arc<AtomicBool>,
     pub shutdown_when_done: Arc<AtomicBool>,
     pub auto_categorize: Arc<AtomicBool>,
+    pub auto_subtitles: Arc<AtomicBool>,
     pub max_concurrent: Arc<AtomicUsize>,
     rate_limiter: Arc<RateLimiter>,
 }
@@ -144,6 +145,7 @@ impl DownloadManager {
             notifications_enabled: Arc::new(AtomicBool::new(true)),
             shutdown_when_done: Arc::new(AtomicBool::new(false)),
             auto_categorize: Arc::new(AtomicBool::new(false)),
+            auto_subtitles: Arc::new(AtomicBool::new(false)),
             max_concurrent: Arc::new(AtomicUsize::new(0)),
             rate_limiter,
         }
@@ -704,6 +706,16 @@ impl DownloadManager {
                 let mut cmd = std::process::Command::new(tool);
                 if tool == "yt-dlp" {
                     cmd.args(["--newline", "--progress", "--no-color"]);
+                    if mgr_c.auto_subtitles.load(Ordering::Relaxed) {
+                        cmd.args([
+                            "--write-subs",
+                            "--write-auto-subs",
+                            "--sub-format",
+                            "srt",
+                            "--sub-langs",
+                            "ar,en,fr",
+                        ]);
+                    }
                     cmd.args(format.ytdlp_args());
                     let tmpl = dir_c.join("%(title)s.%(ext)s");
                     cmd.args(["-o", &tmpl.to_string_lossy(), &url_c]);
@@ -1004,6 +1016,50 @@ impl DownloadManager {
                         )
                     })
                     .map(|it| it.id.clone())
+                    .collect()
+            };
+            for id in ids {
+                mgr.start_download(id);
+            }
+        });
+    }
+
+    /// Replaces an expired/broken URL on an existing HTTP download while preserving
+    /// all downloaded segments and progress, then resumes from the exact offset.
+    pub fn replace_download_url(&self, id: &str, new_url: String) {
+        let id = id.to_string();
+        let trimmed = new_url.trim().to_string();
+        if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+            return;
+        }
+        let mgr = self.clone();
+        self.runtime.spawn(async move {
+            let mut updated = false;
+            {
+                let mut guard = mgr.items.write().await;
+                if let Some(it) = guard.iter_mut().find(|i| i.id == id && !i.is_torrent()) {
+                    it.url = trimmed;
+                    it.status = DownloadStatus::Queued;
+                    updated = true;
+                }
+            }
+            if updated {
+                mgr.save_state().await;
+                mgr.start_download(id);
+            }
+        });
+    }
+
+    /// Retries all downloads currently in an Error state.
+    pub fn retry_failed_downloads(&self) {
+        let mgr = self.clone();
+        self.runtime.spawn(async move {
+            let ids: Vec<String> = {
+                let guard = mgr.items.read().await;
+                guard
+                    .iter()
+                    .filter(|i| matches!(i.status, DownloadStatus::Error(_)))
+                    .map(|i| i.id.clone())
                     .collect()
             };
             for id in ids {

@@ -62,5 +62,5 @@
   </g>
 
   <!-- Platform Footer -->
-  <text x="262" y="320" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="14" fill="#64748B">Windows x64  |  Windows ARM64  |  macOS Apple Silicon (M1-M4)  |  macOS Intel  |  MIT License  |  v0.2.0</text>
+  <text x="262" y="320" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="14" fill="#64748B">Windows x64  |  Windows ARM64  |  macOS (M1-M4 &amp; Intel)  |  Android APK  |  20 Languages  |  v0.3.0</text>
 </svg>

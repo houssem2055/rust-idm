@@ -1,5 +1,22 @@
 use rust_idm::engine::DownloadManager;
-use rust_idm::i18n::{tr, Lang};
+use rust_idm::i18n::{shape_rtl_for_egui, tr as raw_tr, Lang};
+
+fn tr(lang: Lang, key: &str) -> String {
+    let s = raw_tr(lang, key);
+    if lang.is_rtl() {
+        shape_rtl_for_egui(s)
+    } else {
+        s.to_string()
+    }
+}
+
+fn lang_display_label(lang: Lang) -> String {
+    if lang.is_rtl() {
+        shape_rtl_for_egui(lang.label())
+    } else {
+        lang.label().to_string()
+    }
+}
 use rust_idm::models::{
     format_bytes, format_eta, format_speed, is_torrent_source, DownloadItem, DownloadStatus,
     MediaFormat,
@@ -791,7 +808,10 @@ impl eframe::App for RustIdmApp {
                             .selected_text(format!("🌐 {}", self.lang.code().to_uppercase()))
                             .show_ui(ui, |ui| {
                                 for &l in Lang::ALL {
-                                    if ui.selectable_label(self.lang == l, l.label()).clicked() {
+                                    if ui
+                                        .selectable_label(self.lang == l, lang_display_label(l))
+                                        .clicked()
+                                    {
                                         self.lang = l;
                                         save_lang(l);
                                         if !self.fonts_loaded && l.needs_unicode_font() {

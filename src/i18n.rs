@@ -659,4 +659,30 @@ mod tests {
         assert!(Lang::Fa.is_rtl());
         assert!(!Lang::En.is_rtl());
     }
+
+    #[test]
+    fn test_shape_rtl_for_egui() {
+        let shaped = shape_rtl_for_egui("العربية");
+        assert!(!shaped.is_empty());
+        // Shaped Arabic uses Unicode Arabic Presentation Forms (FE70..=FEFC) and is visually reordered
+        assert_ne!(shaped, "العربية");
+    }
+}
+
+/// Reshapes Arabic/Urdu/Persian text into connected Unicode presentation forms
+/// and applies BiDi visual reordering so `egui` renders RTL scripts properly.
+pub fn shape_rtl_for_egui(text: &str) -> String {
+    let reshaped = arabic_reshaper::arabic_reshape(text);
+    let bidi = unicode_bidi::BidiInfo::new(&reshaped, Some(unicode_bidi::Level::rtl()));
+    if bidi.paragraphs.is_empty() {
+        return reshaped;
+    }
+    bidi.paragraphs
+        .iter()
+        .map(|p| {
+            let line = p.range.clone();
+            bidi.reorder_line(p, line).into_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

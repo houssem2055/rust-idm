@@ -1,6 +1,6 @@
 [package]
 name = "rust-idm"
-version = "0.15.1"
+version = "0.16.0"
 edition = "2021"
 description = "IDM-style multi-threaded download manager in Rust"
 build = "build.rs"
@@ -42,3 +42,5 @@ arboard = "3"
 tray-icon = "0.19"
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 qrcode = { version = "0.14", default-features = false }
+arabic_reshaper = "0.4.2"
+unicode-bidi = "0.3.18"

@@ -62,5 +62,5 @@
   </g>
 
   <!-- Platform Footer -->
-  <text x="262" y="320" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="14" fill="#64748B">Windows x64/ARM64  |  macOS (M1-M4 &amp; Intel)  |  Linux (All Distros)  |  Android APK  |  v0.15.1</text>
+  <text x="262" y="320" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="14" fill="#64748B">Windows x64/ARM64  |  macOS (M1-M4 &amp; Intel)  |  Linux (All Distros)  |  Android APK  |  v0.16.0</text>
 </svg>

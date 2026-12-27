@@ -249,6 +249,7 @@ pub struct RustIdmApp {
     show_qr_modal: bool,
     show_shortcuts_modal: bool,
     show_status_modal: bool,
+    show_settings_modal: bool,
     compact_view: bool,
     sidebar_collapsed: bool,
     torrent_files_search: String,
@@ -348,6 +349,7 @@ impl RustIdmApp {
             show_qr_modal: false,
             show_shortcuts_modal: false,
             show_status_modal: false,
+            show_settings_modal: false,
             compact_view: false,
             sidebar_collapsed: false,
             torrent_files_search: String::new(),
@@ -940,7 +942,66 @@ impl eframe::App for RustIdmApp {
                     ui.add_space(4.0);
                 }
 
-                ui.add_space(10.0);
+                ui.add_space(16.0);
+                ui.separator();
+                ui.add_space(8.0);
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 30.0],
+                        egui::Button::new("📱 Mobile PWA / QR").rounding(8.0),
+                    )
+                    .on_hover_text("Open offline QR code to pair your phone")
+                    .clicked()
+                {
+                    self.show_qr_modal = true;
+                }
+                ui.add_space(6.0);
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 30.0],
+                        egui::Button::new("🩺 System Status").rounding(8.0),
+                    )
+                    .on_hover_text("Check yt-dlp, ffmpeg, curl, deno & LAN status")
+                    .clicked()
+                {
+                    self.show_status_modal = true;
+                }
+                ui.add_space(6.0);
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 32.0],
+                        egui::Button::new(
+                            egui::RichText::new("⚙ Settings")
+                                .strong()
+                                .color(ACCENT_CYAN),
+                        )
+                        .fill(BG_SURFACE)
+                        .stroke(egui::Stroke::new(1.0_f32, ACCENT_PRIMARY))
+                        .rounding(8.0),
+                    )
+                    .on_hover_text("Open all settings (Startup, Proxy, Cookies, Schedule, Backup, UI Scale)")
+                    .clicked()
+                {
+                    self.show_settings_modal = true;
+                }
+                if let Some(st) = &self.protocol_status {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(st).size(10.5).color(ACCENT_CYAN));
+                }
+
+                // Move crowded settings card cleanly into its own spacious modal!
+                if self.show_settings_modal {
+                    let mut open_settings = true;
+                    egui::Window::new("⚙ Settings & Preferences")
+                        .open(&mut open_settings)
+                        .collapsible(false)
+                        .resizable(true)
+                        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                        .show(ctx, |ui| {
+                            ui.set_width(520.0);
+                            egui::ScrollArea::vertical()
+                                .max_height(520.0)
+                                .show(ui, |ui| {
                 // Browser, Background & Startup Card
                 egui::Frame::none()
                     .fill(BG_SURFACE)
@@ -1354,6 +1415,12 @@ impl eframe::App for RustIdmApp {
                             ui.label(egui::RichText::new(st).size(10.0).color(ACCENT_CYAN));
                         }
                     });
+                                });
+                        });
+                    if !open_settings {
+                        self.show_settings_modal = false;
+                    }
+                }
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     if ui

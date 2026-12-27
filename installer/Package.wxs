@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="RustIDM Pro"
            Manufacturer="RustIDM"
-           Version="0.15.0"
+           Version="0.17.0"
            UpgradeCode="7E9B4C12-8A3D-4F55-91C2-4D3E2A1B6F80"
            Scope="perMachine">
 

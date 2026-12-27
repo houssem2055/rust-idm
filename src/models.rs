@@ -2,6 +2,13 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum DownloadKind {
+    #[default]
+    Http,
+    Torrent,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadStatus {
     Queued,
@@ -53,15 +60,33 @@ pub struct DownloadItem {
     pub created_at: DateTime<Utc>,
     pub completed_at: Option<DateTime<Utc>>,
 
+    #[serde(default)]
+    pub kind: DownloadKind,
+    #[serde(default)]
+    pub downloaded_override: u64,
+    #[serde(default)]
+    pub info_hash: Option<String>,
+
     #[serde(skip)]
     pub speed_bps: f64,
+    #[serde(skip)]
+    pub upload_speed_bps: f64,
+    #[serde(skip)]
+    pub peers: usize,
     #[serde(skip)]
     pub eta_seconds: Option<u64>,
 }
 
 impl DownloadItem {
     pub fn downloaded_bytes(&self) -> u64 {
-        self.segments.iter().map(|s| s.downloaded).sum()
+        match self.kind {
+            DownloadKind::Http => self.segments.iter().map(|s| s.downloaded).sum(),
+            DownloadKind::Torrent => self.downloaded_override,
+        }
+    }
+
+    pub fn is_torrent(&self) -> bool {
+        self.kind == DownloadKind::Torrent
     }
 
     pub fn progress(&self) -> f32 {
@@ -86,6 +111,16 @@ impl DownloadItem {
     pub fn part_path(&self) -> PathBuf {
         self.save_dir.join(format!("{}.rustidm.part", self.filename))
     }
+}
+
+pub fn is_torrent_source(s: &str) -> bool {
+    let trimmed = s.trim();
+    let lower = trimmed.to_lowercase();
+    if lower.starts_with("magnet:") {
+        return true;
+    }
+    let without_query = lower.split('?').next().unwrap_or(&lower);
+    without_query.ends_with(".torrent")
 }
 
 pub fn format_bytes(bytes: u64) -> String {

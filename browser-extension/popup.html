@@ -3,39 +3,94 @@
 <head>
   <meta charset="UTF-8" />
   <style>
+    * { box-sizing: border-box; }
     body {
-      width: 260px;
+      width: 300px;
       margin: 0;
-      padding: 16px;
+      padding: 14px;
       font-family: system-ui, -apple-system, sans-serif;
       background: #0f111a;
       color: #f1f5f9;
     }
-    h3 { margin: 0 0 6px; font-size: 16px; color: #38bdf8; }
-    p { margin: 0 0 12px; font-size: 12px; color: #94a3b8; }
+    .header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .header img { width: 34px; height: 34px; flex-shrink: 0; }
+    h3 { margin: 0 0 1px; font-size: 16px; color: #38bdf8; }
+    p.sub { margin: 0; font-size: 11.5px; color: #94a3b8; }
     .row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 12px;
+      padding: 9px 11px;
       background: #1a1f2e;
       border: 1px solid #303850;
       border-radius: 8px;
       margin-bottom: 10px;
+      font-size: 13px;
     }
-    .status { font-size: 12px; padding: 8px 10px; border-radius: 6px; background: #141824; }
-    .ok { color: #10b981; }
-    .off { color: #f59e0b; }
+    .status {
+      font-size: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #141824;
+      border: 1px solid #303850;
+      margin-bottom: 10px;
+      word-break: break-word;
+    }
+    .ok { color: #10b981; border-color: rgba(16,185,129,0.5); }
+    .off { color: #f59e0b; border-color: rgba(245,158,11,0.5); }
+    .err { color: #ef4444; font-size: 11px; margin-top: 4px; }
+    .last { font-size: 11px; color: #94a3b8; margin-top: 4px; }
+    input[type="text"] {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #303850;
+      background: #1a1f2e;
+      color: #f1f5f9;
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+    .btns { display: flex; gap: 6px; }
+    button {
+      flex: 1;
+      padding: 7px 10px;
+      border: none;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: #3b82f6;
+    }
+    button.sec { background: #1a1f2e; border: 1px solid #303850; color: #f1f5f9; }
+    button:active { transform: scale(0.98); }
   </style>
 </head>
 <body>
-  <h3>RustIDM Pro</h3>
-  <p>Automatic Browser Download Catcher</p>
+  <div class="header">
+    <img src="icons/icon48.png" alt="RustIDM Pro" />
+    <div>
+      <h3>RustIDM Pro</h3>
+      <p class="sub">Auto-Capture &amp; Torrent Catcher (v1.1.1)</p>
+    </div>
+  </div>
+
   <div class="row">
     <span>Intercept Downloads</span>
     <input type="checkbox" id="toggle" checked />
   </div>
+
   <div id="status" class="status">Checking RustIDM...</div>
+
+  <input type="text" id="manualUrl" placeholder="Paste HTTP, magnet:, or .torrent link" />
+  <div class="btns">
+    <button id="sendBtn">Send to RustIDM</button>
+    <button id="recheckBtn" class="sec">Recheck</button>
+  </div>
+
+  <div id="lastBox" class="last"></div>
+  <div id="errBox" class="err"></div>
+
   <script src="popup.js"></script>
 </body>
 </html>

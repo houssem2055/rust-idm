@@ -1,12 +1,35 @@
 use crate::engine::DownloadManager;
+use crate::mobile_ui;
+use crate::models::is_torrent_source;
 use serde::Deserialize;
+use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::Duration;
 
 pub const LISTEN_PORT: u16 = 45678;
+
+pub fn local_lan_ip() -> Option<String> {
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    let addr = sock.local_addr().ok()?;
+    let ip = addr.ip();
+    if ip.is_loopback() || ip.is_unspecified() {
+        None
+    } else {
+        Some(ip.to_string())
+    }
+}
+
+pub fn mobile_remote_url() -> String {
+    match local_lan_ip() {
+        Some(ip) => format!("http://{ip}:{LISTEN_PORT}"),
+        None => format!("http://127.0.0.1:{LISTEN_PORT}"),
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct AddPayload {
@@ -30,7 +53,7 @@ pub fn spawn_capture_server(
     show_window_flag: Arc<AtomicBool>,
 ) {
     tokio::spawn(async move {
-        let addr = format!("127.0.0.1:{LISTEN_PORT}");
+        let addr = format!("0.0.0.0:{LISTEN_PORT}");
         let listener = match TcpListener::bind(&addr).await {
             Ok(l) => {
                 server_online.store(true, Ordering::Relaxed);
@@ -53,16 +76,9 @@ pub fn spawn_capture_server(
             let show_flag = show_window_flag.clone();
 
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 16384];
-                let n = match socket.read(&mut buf).await {
-                    Ok(n) if n > 0 => n,
-                    _ => return,
+                let Some((method, path, body_str)) = read_http_request(&mut socket).await else {
+                    return;
                 };
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let first_line = req.lines().next().unwrap_or("");
-                let mut parts = first_line.split_whitespace();
-                let method = parts.next().unwrap_or("");
-                let path = parts.next().unwrap_or("/");
 
                 if method == "OPTIONS" {
                     let resp = http_response(204, "No Content", "");
@@ -70,10 +86,55 @@ pub fn spawn_capture_server(
                     return;
                 }
 
+                if method == "GET" && (path == "/" || path == "/mobile" || path == "/index.html") {
+                    let resp = typed_http_response(
+                        200,
+                        "OK",
+                        "text/html; charset=utf-8",
+                        mobile_ui::MOBILE_HTML,
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    return;
+                }
+
+                if method == "GET" && path == "/manifest.json" {
+                    let resp = typed_http_response(
+                        200,
+                        "OK",
+                        "application/manifest+json; charset=utf-8",
+                        mobile_ui::MANIFEST_JSON,
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    return;
+                }
+
+                if method == "GET" && path == "/sw.js" {
+                    let resp = typed_http_response(
+                        200,
+                        "OK",
+                        "application/javascript; charset=utf-8",
+                        mobile_ui::SERVICE_WORKER_JS,
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    return;
+                }
+
+                if method == "GET" && path == "/icon.svg" {
+                    let resp = typed_http_response(
+                        200,
+                        "OK",
+                        "image/svg+xml; charset=utf-8",
+                        mobile_ui::ICON_SVG,
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    return;
+                }
+
                 if method == "GET" && path == "/health" {
                     let body = format!(
-                        "{{\"status\":\"ok\",\"app\":\"RustIDM\",\"enabled\":{}}}",
-                        en.load(Ordering::Relaxed)
+                        "{{\"status\":\"ok\",\"app\":\"RustIDM\",\"enabled\":{},\"mobile_url\":\"{}\"}}",
+                        en.load(Ordering::Relaxed),
+                        mobile_remote_url()
                     );
                     let resp = http_response(200, "OK", &body);
                     let _ = socket.write_all(resp.as_bytes()).await;
@@ -96,8 +157,7 @@ pub fn spawn_capture_server(
                 }
 
                 if method == "POST" && path == "/pause" {
-                    let body_str = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
-                    if let Ok(p) = serde_json::from_str::<IdPayload>(body_str) {
+                    if let Ok(p) = serde_json::from_str::<IdPayload>(body_str.trim()) {
                         mgr.pause_download(&p.id);
                         let resp = http_response(200, "OK", "{\"paused\":true}");
                         let _ = socket.write_all(resp.as_bytes()).await;
@@ -109,8 +169,7 @@ pub fn spawn_capture_server(
                 }
 
                 if method == "POST" && path == "/resume" {
-                    let body_str = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
-                    if let Ok(p) = serde_json::from_str::<IdPayload>(body_str) {
+                    if let Ok(p) = serde_json::from_str::<IdPayload>(body_str.trim()) {
                         mgr.start_download(p.id);
                         let resp = http_response(200, "OK", "{\"resumed\":true}");
                         let _ = socket.write_all(resp.as_bytes()).await;
@@ -122,8 +181,7 @@ pub fn spawn_capture_server(
                 }
 
                 if method == "POST" && path == "/remove" {
-                    let body_str = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
-                    if let Ok(p) = serde_json::from_str::<IdPayload>(body_str) {
+                    if let Ok(p) = serde_json::from_str::<IdPayload>(body_str.trim()) {
                         mgr.remove_download(&p.id, p.delete_file.unwrap_or(false));
                         let resp = http_response(200, "OK", "{\"removed\":true}");
                         let _ = socket.write_all(resp.as_bytes()).await;
@@ -145,11 +203,11 @@ pub fn spawn_capture_server(
                         return;
                     }
 
-                    let body_str = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
-                    match serde_json::from_str::<AddPayload>(body_str) {
+                    match serde_json::from_str::<AddPayload>(body_str.trim()) {
                         Ok(payload)
                             if payload.url.starts_with("http://")
-                                || payload.url.starts_with("https://") =>
+                                || payload.url.starts_with("https://")
+                                || is_torrent_source(&payload.url) =>
                         {
                             let threads = payload.threads.unwrap_or(8).clamp(1, 16);
                             let custom = payload.filename.filter(|s| !s.trim().is_empty());
@@ -181,13 +239,68 @@ pub fn spawn_capture_server(
     });
 }
 
+async fn read_http_request(socket: &mut TcpStream) -> Option<(String, String, String)> {
+    const MAX_REQ_BYTES: usize = 1024 * 1024;
+    let mut data = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let mut header_end: Option<usize> = None;
+    let mut content_length: usize = 0;
+
+    loop {
+        let n = match tokio::time::timeout(Duration::from_secs(5), socket.read(&mut chunk)).await {
+            Ok(Ok(n)) if n > 0 => n,
+            _ => break,
+        };
+        data.extend_from_slice(&chunk[..n]);
+        if data.len() > MAX_REQ_BYTES {
+            return None;
+        }
+
+        if header_end.is_none() {
+            if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                let end = pos + 4;
+                let headers = String::from_utf8_lossy(&data[..pos]);
+                for line in headers.lines().skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            content_length = v.trim().parse::<usize>().unwrap_or(0);
+                        }
+                    }
+                }
+                header_end = Some(end);
+            }
+        }
+
+        if let Some(end) = header_end {
+            if data.len() >= end + content_length {
+                break;
+            }
+        }
+    }
+
+    let end = header_end?;
+    let header_str = String::from_utf8_lossy(&data[..end]);
+    let first_line = header_str.lines().next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path = parts.next().unwrap_or("/").to_string();
+    let body_end = (end + content_length).min(data.len());
+    let body_str = String::from_utf8_lossy(&data[end..body_end]).to_string();
+    Some((method, path, body_str))
+}
+
 fn http_response(status: u16, reason: &str, body: &str) -> String {
+    typed_http_response(status, reason, "application/json", body)
+}
+
+fn typed_http_response(status: u16, reason: &str, content_type: &str, body: &str) -> String {
     format!(
         "HTTP/1.1 {status} {reason}\r\n\
-         Content-Type: application/json\r\n\
+         Content-Type: {content_type}\r\n\
          Access-Control-Allow-Origin: *\r\n\
          Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
          Access-Control-Allow-Headers: Content-Type\r\n\
+         Access-Control-Allow-Private-Network: true\r\n\
          Content-Length: {}\r\n\
          Connection: close\r\n\r\n\
          {body}",

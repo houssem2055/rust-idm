@@ -1,5 +1,7 @@
 use rust_idm::engine::DownloadManager;
-use rust_idm::models::{format_bytes, format_eta, format_speed, DownloadItem, DownloadStatus};
+use rust_idm::models::{
+    format_bytes, format_eta, format_speed, is_torrent_source, DownloadItem, DownloadStatus,
+};
 use rust_idm::server::LISTEN_PORT;
 use crate::TrayHandles;
 use eframe::egui;
@@ -16,6 +18,7 @@ const BG_CARD: egui::Color32 = egui::Color32::from_rgb(32, 38, 56);
 const BORDER_SUBTLE: egui::Color32 = egui::Color32::from_rgb(48, 56, 80);
 const ACCENT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(59, 130, 246);
 const ACCENT_CYAN: egui::Color32 = egui::Color32::from_rgb(34, 211, 238);
+const ACCENT_TORRENT: egui::Color32 = egui::Color32::from_rgb(139, 92, 246);
 const STATUS_SUCCESS: egui::Color32 = egui::Color32::from_rgb(16, 185, 129);
 const STATUS_WARNING: egui::Color32 = egui::Color32::from_rgb(245, 158, 11);
 const STATUS_ERROR: egui::Color32 = egui::Color32::from_rgb(239, 68, 68);
@@ -25,6 +28,7 @@ const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(148, 163, 184);
 const DOWNLOADABLE_EXTS: &[&str] = &[
     ".zip", ".rar", ".7z", ".tar", ".gz", ".xz", ".bz2", ".exe", ".msi", ".iso", ".img", ".dmg",
     ".apk", ".mp4", ".mkv", ".avi", ".mov", ".webm", ".mp3", ".flac", ".wav", ".pdf", ".bin",
+    ".torrent",
 ];
 
 pub fn apply_figma_theme(ctx: &egui::Context) {
@@ -63,6 +67,7 @@ pub fn apply_figma_theme(ctx: &egui::Context) {
 enum CategoryFilter {
     All,
     Downloading,
+    Torrents,
     Paused,
     Completed,
     Errors,
@@ -185,6 +190,7 @@ impl RustIdmApp {
                 CategoryFilter::Downloading => {
                     matches!(it.status, DownloadStatus::Downloading | DownloadStatus::Queued)
                 }
+                CategoryFilter::Torrents => it.is_torrent(),
                 CategoryFilter::Paused => it.status == DownloadStatus::Paused,
                 CategoryFilter::Completed => it.status == DownloadStatus::Completed,
                 CategoryFilter::Errors => matches!(it.status, DownloadStatus::Error(_)),
@@ -240,6 +246,32 @@ impl eframe::App for RustIdmApp {
                     if ui.add_sized([104.0, 32.0], add_btn).clicked() {
                         self.show_add_modal = true;
                         self.url_error = None;
+                    }
+
+                    ui.add_space(4.0);
+
+                    let torrent_btn = egui::Button::new(
+                        egui::RichText::new("+ Torrent")
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(ACCENT_TORRENT)
+                    .rounding(8.0);
+                    if ui
+                        .add_sized([96.0, 32.0], torrent_btn)
+                        .on_hover_text("Open a local .torrent file to start downloading")
+                        .clicked()
+                    {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Torrent Files", &["torrent"])
+                            .pick_file()
+                        {
+                            self.manager.add_torrent(
+                                path.to_string_lossy().to_string(),
+                                self.new_save_dir.clone(),
+                                None,
+                            );
+                        }
                     }
 
                     ui.add_space(4.0);
@@ -380,6 +412,7 @@ impl eframe::App for RustIdmApp {
                     .iter()
                     .filter(|i| matches!(i.status, DownloadStatus::Downloading | DownloadStatus::Queued))
                     .count();
+                let torrent_cnt = items_snapshot.iter().filter(|i| i.is_torrent()).count();
                 let paused_cnt = items_snapshot
                     .iter()
                     .filter(|i| i.status == DownloadStatus::Paused)
@@ -396,6 +429,7 @@ impl eframe::App for RustIdmApp {
                 let cats = [
                     (CategoryFilter::All, format!("All Downloads ({total_cnt})")),
                     (CategoryFilter::Downloading, format!("Active ({dl_cnt})")),
+                    (CategoryFilter::Torrents, format!("Torrents ({torrent_cnt})")),
                     (CategoryFilter::Paused, format!("Paused ({paused_cnt})")),
                     (CategoryFilter::Completed, format!("Completed ({done_cnt})")),
                     (CategoryFilter::Errors, format!("Errors ({err_cnt})")),
@@ -476,6 +510,23 @@ impl eframe::App for RustIdmApp {
                         {
                             self.protocol_status = Some(register_rustidm_protocol());
                         }
+                        ui.add_space(4.0);
+                        let mobile_url = rust_idm::server::mobile_remote_url();
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 26.0],
+                                egui::Button::new("📱 Copy Phone URL"),
+                            )
+                            .on_hover_text(format!(
+                                "Open on your phone (same Wi-Fi): {mobile_url}"
+                            ))
+                            .clicked()
+                        {
+                            if let Some(cb) = self.clipboard.as_mut() {
+                                let _ = cb.set_text(mobile_url.clone());
+                            }
+                            self.protocol_status = Some(format!("📱 {mobile_url}"));
+                        }
                         if let Some(st) = &self.protocol_status {
                             ui.add_space(2.0);
                             ui.label(egui::RichText::new(st).size(10.0).color(ACCENT_CYAN));
@@ -532,15 +583,27 @@ impl eframe::App for RustIdmApp {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(&sel.filename).strong().color(TEXT_PRIMARY));
                         ui.separator();
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Parallel Segments ({} Connections) • Resumable: {}",
-                                sel.segments.len(),
-                                if sel.supports_ranges { "Yes" } else { "No" }
-                            ))
-                            .size(12.0)
-                            .color(TEXT_SECONDARY),
-                        );
+                        if sel.is_torrent() {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "BitTorrent P2P • Peers: {} • ↑ {}",
+                                    sel.peers,
+                                    format_speed(sel.upload_speed_bps)
+                                ))
+                                .size(12.0)
+                                .color(ACCENT_TORRENT),
+                            );
+                        } else {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Parallel Segments ({} Connections) • Resumable: {}",
+                                    sel.segments.len(),
+                                    if sel.supports_ranges { "Yes" } else { "No" }
+                                ))
+                                .size(12.0)
+                                .color(TEXT_SECONDARY),
+                            );
+                        }
                         if sel.status == DownloadStatus::Completed {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -558,34 +621,72 @@ impl eframe::App for RustIdmApp {
                     }
 
                     ui.add_space(8.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt("segments_scroll")
-                        .show(ui, |ui| {
-                            let cols = 8usize.min(sel.segments.len().max(1));
-                            egui::Grid::new("segments_grid")
-                                .num_columns(cols)
-                                .spacing([10.0, 8.0])
-                                .show(ui, |ui| {
-                                    for (idx, seg) in sel.segments.iter().enumerate() {
-                                        let p = seg.progress();
-                                        ui.vertical(|ui| {
-                                            ui.set_width(92.0);
-                                            ui.label(
-                                                egui::RichText::new(format!("#{}  {:.0}%", idx + 1, p * 100.0))
-                                                    .size(11.0)
-                                                    .color(TEXT_SECONDARY),
-                                            );
-                                            let bar = egui::ProgressBar::new(p)
-                                                .desired_height(6.0)
-                                                .fill(if seg.done { STATUS_SUCCESS } else { ACCENT_CYAN });
-                                            ui.add(bar);
-                                        });
-                                        if (idx + 1) % cols == 0 {
-                                            ui.end_row();
-                                        }
-                                    }
-                                });
+                    if sel.is_torrent() {
+                        ui.horizontal(|ui| {
+                            if let Some(hash) = &sel.info_hash {
+                                ui.label(
+                                    egui::RichText::new(format!("Info Hash: {hash}"))
+                                        .size(11.5)
+                                        .color(TEXT_SECONDARY),
+                                );
+                                ui.separator();
+                            }
+                            ui.label(
+                                egui::RichText::new(format!("Save Folder: {}", sel.save_dir.display()))
+                                    .size(11.5)
+                                    .color(TEXT_SECONDARY),
+                            );
                         });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("↓ Download: {}", format_speed(sel.speed_bps)))
+                                    .size(12.0)
+                                    .color(ACCENT_CYAN),
+                            );
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(format!("↑ Upload: {}", format_speed(sel.upload_speed_bps)))
+                                    .size(12.0)
+                                    .color(STATUS_SUCCESS),
+                            );
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(format!("Connected Peers: {}", sel.peers))
+                                    .size(12.0)
+                                    .color(TEXT_PRIMARY),
+                            );
+                        });
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt("segments_scroll")
+                            .show(ui, |ui| {
+                                let cols = 8usize.min(sel.segments.len().max(1));
+                                egui::Grid::new("segments_grid")
+                                    .num_columns(cols)
+                                    .spacing([10.0, 8.0])
+                                    .show(ui, |ui| {
+                                        for (idx, seg) in sel.segments.iter().enumerate() {
+                                            let p = seg.progress();
+                                            ui.vertical(|ui| {
+                                                ui.set_width(92.0);
+                                                ui.label(
+                                                    egui::RichText::new(format!("#{}  {:.0}%", idx + 1, p * 100.0))
+                                                        .size(11.0)
+                                                        .color(TEXT_SECONDARY),
+                                                );
+                                                let bar = egui::ProgressBar::new(p)
+                                                    .desired_height(6.0)
+                                                    .fill(if seg.done { STATUS_SUCCESS } else { ACCENT_CYAN });
+                                                ui.add(bar);
+                                            });
+                                            if (idx + 1) % cols == 0 {
+                                                ui.end_row();
+                                            }
+                                        }
+                                    });
+                            });
+                    }
                 });
         }
 
@@ -689,9 +790,13 @@ impl eframe::App for RustIdmApp {
                                 .show(ui, |ui| {
                                     // RowTop: Extension Badge + Filename + Status
                                     ui.horizontal(|ui| {
-                                        let ext = file_ext_badge(&item.filename);
+                                        let (ext, badge_color) = if item.is_torrent() {
+                                            ("TORR".to_string(), ACCENT_TORRENT)
+                                        } else {
+                                            (file_ext_badge(&item.filename), ACCENT_PRIMARY)
+                                        };
                                         egui::Frame::none()
-                                            .fill(ACCENT_PRIMARY)
+                                            .fill(badge_color)
                                             .rounding(6.0)
                                             .inner_margin(egui::Margin::symmetric(7.0, 2.0))
                                             .show(ui, |ui| {
@@ -710,7 +815,7 @@ impl eframe::App for RustIdmApp {
                                                 .color(TEXT_PRIMARY),
                                         );
                                         ui.add_space(8.0);
-                                        status_label(ui, &item.status, item.segments.len());
+                                        status_label(ui, &item.status, item.segments.len(), item.is_torrent(), item.peers);
                                     });
 
                                     ui.add_space(8.0);
@@ -748,24 +853,37 @@ impl eframe::App for RustIdmApp {
                                         );
                                         ui.add_space(14.0);
                                         if item.status == DownloadStatus::Downloading {
-                                            ui.label(
-                                                egui::RichText::new(format!(
+                                            let meta_text = if item.is_torrent() {
+                                                format!(
+                                                    "↓ {}  ↑ {}  •  {} peers  •  ETA {}",
+                                                    format_speed(item.speed_bps),
+                                                    format_speed(item.upload_speed_bps),
+                                                    item.peers,
+                                                    format_eta(item.eta_seconds)
+                                                )
+                                            } else {
+                                                format!(
                                                     "{}  •  ETA {}",
                                                     format_speed(item.speed_bps),
                                                     format_eta(item.eta_seconds)
-                                                ))
-                                                .size(12.0)
-                                                .strong()
-                                                .color(ACCENT_CYAN),
+                                                )
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(meta_text)
+                                                    .size(12.0)
+                                                    .strong()
+                                                    .color(if item.is_torrent() { ACCENT_TORRENT } else { ACCENT_CYAN }),
                                             );
                                         } else if item.status == DownloadStatus::Completed {
+                                            let done_text = if item.is_torrent() {
+                                                "Finished • Torrent".to_string()
+                                            } else {
+                                                format!("Finished • {} threads", item.segments.len())
+                                            };
                                             ui.label(
-                                                egui::RichText::new(format!(
-                                                    "Finished • {} threads",
-                                                    item.segments.len()
-                                                ))
-                                                .size(12.0)
-                                                .color(STATUS_SUCCESS),
+                                                egui::RichText::new(done_text)
+                                                    .size(12.0)
+                                                    .color(STATUS_SUCCESS),
                                             );
                                         }
                                     });
@@ -794,13 +912,24 @@ impl eframe::App for RustIdmApp {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.set_width(460.0);
-                    ui.label("Download URL (HTTP / HTTPS):");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.new_url)
-                            .hint_text("https://example.com/file.zip")
-                            .desired_width(f32::INFINITY),
-                    );
+                    ui.set_width(480.0);
+                    ui.label("Download URL (HTTP / HTTPS / Magnet / .torrent):");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.new_url)
+                                .hint_text("https://... or magnet:?xt=urn:btih:... or .torrent")
+                                .desired_width(350.0),
+                        );
+                        if ui.button("Browse .torrent").clicked() {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Torrent Files", &["torrent"])
+                                .pick_file()
+                            {
+                                self.new_url = path.to_string_lossy().to_string();
+                                self.url_error = None;
+                            }
+                        }
+                    });
 
                     ui.add_space(6.0);
                     ui.label("Custom Filename (optional):");
@@ -839,7 +968,10 @@ impl eframe::App for RustIdmApp {
                     ui.horizontal(|ui| {
                         if ui.button("Start Download").clicked() {
                             let trimmed = self.new_url.trim().to_string();
-                            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                            let valid = trimmed.starts_with("http://")
+                                || trimmed.starts_with("https://")
+                                || is_torrent_source(&trimmed);
+                            if valid {
                                 let custom = if self.new_filename.trim().is_empty() {
                                     None
                                 } else {
@@ -857,7 +989,7 @@ impl eframe::App for RustIdmApp {
                                 self.show_add_modal = false;
                             } else {
                                 self.url_error = Some(
-                                    "Please enter a valid http:// or https:// URL.".to_string(),
+                                    "Please enter a valid http://, https://, magnet: link, or .torrent path.".to_string(),
                                 );
                             }
                         }
@@ -896,9 +1028,18 @@ impl eframe::App for RustIdmApp {
     }
 }
 
-fn status_label(ui: &mut egui::Ui, status: &DownloadStatus, threads: usize) {
+fn status_label(
+    ui: &mut egui::Ui,
+    status: &DownloadStatus,
+    threads: usize,
+    is_torrent: bool,
+    peers: usize,
+) {
     let (text, color) = match status {
         DownloadStatus::Queued => ("Queued".to_string(), TEXT_SECONDARY),
+        DownloadStatus::Downloading if is_torrent => {
+            (format!("Torrenting • {peers} peers"), ACCENT_TORRENT)
+        }
         DownloadStatus::Downloading => (format!("Downloading • {threads} threads"), ACCENT_CYAN),
         DownloadStatus::Paused => ("Paused • Resumable".to_string(), STATUS_WARNING),
         DownloadStatus::Completed => ("Completed".to_string(), STATUS_SUCCESS),
@@ -917,6 +1058,9 @@ fn file_ext_badge(filename: &str) -> String {
 }
 
 fn is_downloadable_url(s: &str) -> bool {
+    if is_torrent_source(s) {
+        return true;
+    }
     if !s.starts_with("http://") && !s.starts_with("https://") {
         return false;
     }

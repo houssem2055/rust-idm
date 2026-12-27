@@ -12,7 +12,7 @@ fn print_help() {
     println!(
         "RustIDM Pro CLI (v0.1.0)
 Usage:
-  rust-idm-cli add <URL> [--dir <DIR>] [--name <FILENAME>] [--threads <1-16>] [--wait]
+  rust-idm-cli add <URL|MAGNET|.TORRENT> [--dir <DIR>] [--name <FILENAME>] [--threads <1-16>] [--wait]
   rust-idm-cli list
   rust-idm-cli status <ID>
   rust-idm-cli pause <ID>

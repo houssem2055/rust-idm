@@ -79,10 +79,13 @@ fn main() -> eframe::Result<()> {
     let manager = DownloadManager::new(runtime.handle().clone());
     let default_dir = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
 
-    // Handle CLI URL arguments (e.g. from rustidm:// protocol or shortcut)
+    // Handle CLI URL arguments (e.g. from rustidm:// protocol, magnet:, .torrent, or shortcut)
     for arg in &args {
         let cleaned = arg.strip_prefix("rustidm://").unwrap_or(arg).trim();
-        if cleaned.starts_with("http://") || cleaned.starts_with("https://") {
+        if cleaned.starts_with("http://")
+            || cleaned.starts_with("https://")
+            || rust_idm::models::is_torrent_source(cleaned)
+        {
             manager.add_download(cleaned.to_string(), default_dir.clone(), None, 8);
         }
     }

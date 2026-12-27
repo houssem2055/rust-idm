@@ -10,10 +10,15 @@
 
     <Icon Id="AppIcon" SourceFile="..\assets\icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <!-- Replace with your real 32-character Store IDs after publishing to Chrome Web Store / Edge Add-ons -->
+    <Property Id="CHROME_EXT_ID" Value="" />
+    <Property Id="EDGE_EXT_ID" Value="" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="RustIDM Pro">
-        <Directory Id="EXTFOLDER" Name="browser-extension" />
+        <Directory Id="EXTFOLDER" Name="browser-extension">
+          <Directory Id="EXTICONSFOLDER" Name="icons" />
+        </Directory>
       </Directory>
     </StandardDirectory>
 
@@ -28,6 +33,8 @@
       <ComponentRef Id="ApplicationShortcuts" />
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="StartupRegistry" />
+      <ComponentRef Id="ChromeExtRegistry" />
+      <ComponentRef Id="EdgeExtRegistry" />
     </Feature>
 
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
@@ -45,6 +52,12 @@
         <File Source="..\browser-extension\background.js" />
         <File Source="..\browser-extension\popup.html" />
         <File Source="..\browser-extension\popup.js" />
+      </Component>
+      <Component Id="ExtIcons" Directory="EXTICONSFOLDER" Guid="A1B2C3D4-1111-2222-3333-444455556608">
+        <File Source="..\browser-extension\icons\icon16.png" />
+        <File Source="..\browser-extension\icons\icon32.png" />
+        <File Source="..\browser-extension\icons\icon48.png" />
+        <File Source="..\browser-extension\icons\icon128.png" />
       </Component>
     </ComponentGroup>
 
@@ -75,6 +88,24 @@
                      Name="RustIDMPro"
                      Type="string"
                      Value="&quot;[INSTALLFOLDER]rust-idm.exe&quot; --background"
+                     KeyPath="yes" />
+    </Component>
+
+    <Component Id="ChromeExtRegistry" Directory="INSTALLFOLDER" Guid="A1B2C3D4-1111-2222-3333-444455556609" Condition="CHROME_EXT_ID">
+      <RegistryValue Root="HKLM"
+                     Key="SOFTWARE\Google\Chrome\Extensions\[CHROME_EXT_ID]"
+                     Name="update_url"
+                     Type="string"
+                     Value="https://clients2.google.com/service/update2/crx"
+                     KeyPath="yes" />
+    </Component>
+
+    <Component Id="EdgeExtRegistry" Directory="INSTALLFOLDER" Guid="A1B2C3D4-1111-2222-3333-44445555660A" Condition="EDGE_EXT_ID">
+      <RegistryValue Root="HKLM"
+                     Key="SOFTWARE\Microsoft\Edge\Extensions\[EDGE_EXT_ID]"
+                     Name="update_url"
+                     Type="string"
+                     Value="https://edge.microsoft.com/extensionwebstorebase/v1/crx"
                      KeyPath="yes" />
     </Component>
   </Package>

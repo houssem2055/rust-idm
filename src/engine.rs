@@ -1,7 +1,9 @@
-use crate::models::{DownloadItem, DownloadStatus, SegmentState};
+use crate::models::{is_torrent_source, DownloadItem, DownloadKind, DownloadStatus, SegmentState};
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use futures_util::StreamExt;
+use librqbit::api::TorrentIdOrHash;
+use librqbit::{AddTorrent, AddTorrentOptions, ManagedTorrent, Session};
 use reqwest::header::{ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, RANGE};
 use reqwest::Client;
 use std::collections::HashMap;
@@ -77,6 +79,8 @@ impl RateLimiter {
 pub struct DownloadManager {
     pub items: Arc<RwLock<Vec<DownloadItem>>>,
     active_cancels: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    torrent_session: Arc<Mutex<Option<Arc<Session>>>>,
+    torrent_handles: Arc<Mutex<HashMap<String, Arc<ManagedTorrent>>>>,
     client: Client,
     runtime: Handle,
     state_path: PathBuf,
@@ -121,6 +125,8 @@ impl DownloadManager {
         Self {
             items: Arc::new(RwLock::new(loaded_items)),
             active_cancels: Arc::new(Mutex::new(HashMap::new())),
+            torrent_session: Arc::new(Mutex::new(None)),
+            torrent_handles: Arc::new(Mutex::new(HashMap::new())),
             client,
             runtime,
             state_path,
@@ -150,6 +156,10 @@ impl DownloadManager {
         custom_filename: Option<String>,
         num_threads: usize,
     ) {
+        if is_torrent_source(&url) {
+            self.add_torrent(url, save_dir, custom_filename);
+            return;
+        }
         let mgr = self.clone();
         let threads = num_threads.clamp(1, 16);
         self.runtime.spawn(async move {
@@ -159,6 +169,300 @@ impl DownloadManager {
             {
                 eprintln!("Failed to add download: {e:#}");
             }
+        });
+    }
+
+    pub fn add_torrent(
+        &self,
+        source: String,
+        save_dir: PathBuf,
+        custom_filename: Option<String>,
+    ) {
+        let mgr = self.clone();
+        self.runtime.spawn(async move {
+            if let Err(e) = mgr
+                .add_torrent_async(source, save_dir, custom_filename)
+                .await
+            {
+                eprintln!("Failed to add torrent: {e:#}");
+            }
+        });
+    }
+
+    async fn get_or_init_torrent_session(&self, default_dir: &Path) -> Result<Arc<Session>> {
+        let mut guard = self.torrent_session.lock().await;
+        if let Some(s) = guard.as_ref() {
+            return Ok(s.clone());
+        }
+        let _ = std::fs::create_dir_all(default_dir);
+        let session = Session::new(default_dir.to_path_buf())
+            .await
+            .context("Failed to initialize BitTorrent session")?;
+        *guard = Some(session.clone());
+        Ok(session)
+    }
+
+    fn build_add_torrent(source: &str) -> Result<AddTorrent<'static>> {
+        let trimmed = source.trim();
+        let lower = trimmed.to_lowercase();
+        if lower.starts_with("magnet:") || lower.starts_with("http://") || lower.starts_with("https://") {
+            return Ok(AddTorrent::from_url(trimmed.to_string()));
+        }
+        let path_str = trimmed.strip_prefix("file:///").unwrap_or(trimmed);
+        let path = PathBuf::from(path_str);
+        if path.exists() {
+            let bytes = std::fs::read(&path)
+                .with_context(|| format!("Failed to read .torrent file: {}", path.display()))?;
+            Ok(AddTorrent::from_bytes(bytes))
+        } else {
+            Ok(AddTorrent::from_url(trimmed.to_string()))
+        }
+    }
+
+    fn extract_torrent_display_name(source: &str, custom: Option<String>) -> String {
+        if let Some(name) = custom.filter(|s| !s.trim().is_empty()) {
+            return sanitize_filename(&name);
+        }
+        let trimmed = source.trim();
+        if trimmed.to_lowercase().starts_with("magnet:") {
+            if let Ok(parsed) = Url::parse(trimmed) {
+                for (k, v) in parsed.query_pairs() {
+                    if k == "dn" && !v.trim().is_empty() {
+                        return sanitize_filename(&v);
+                    }
+                }
+            }
+            return format!("torrent_{}", Utc::now().format("%Y%m%d_%H%M%S"));
+        }
+        let p = Path::new(trimmed);
+        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+            if !stem.is_empty() {
+                return sanitize_filename(stem);
+            }
+        }
+        extract_filename_from_url(trimmed)
+    }
+
+    async fn add_torrent_async(
+        &self,
+        source: String,
+        save_dir: PathBuf,
+        custom_filename: Option<String>,
+    ) -> Result<()> {
+        let _ = std::fs::create_dir_all(&save_dir);
+        let id = Uuid::new_v4().to_string();
+        let initial_name = Self::extract_torrent_display_name(&source, custom_filename);
+
+        let item = DownloadItem {
+            id: id.clone(),
+            url: source.clone(),
+            filename: initial_name,
+            save_dir: save_dir.clone(),
+            total_size: None,
+            supports_ranges: true,
+            num_threads: 1,
+            segments: vec![],
+            status: DownloadStatus::Queued,
+            created_at: Utc::now(),
+            completed_at: None,
+            kind: DownloadKind::Torrent,
+            downloaded_override: 0,
+            info_hash: None,
+            speed_bps: 0.0,
+            upload_speed_bps: 0.0,
+            peers: 0,
+            eta_seconds: None,
+        };
+
+        self.items.write().await.insert(0, item);
+        self.save_state().await;
+
+        self.start_or_resume_torrent(id, source, save_dir).await
+    }
+
+    async fn start_or_resume_torrent(
+        &self,
+        id: String,
+        source: String,
+        save_dir: PathBuf,
+    ) -> Result<()> {
+        let session = match self.get_or_init_torrent_session(&save_dir).await {
+            Ok(s) => s,
+            Err(e) => {
+                self.finish_with_error(&id, format!("Torrent engine init failed: {e}"))
+                    .await;
+                return Err(e);
+            }
+        };
+
+        // If already registered in this session, just unpause
+        if let Some(handle) = self.torrent_handles.lock().await.get(&id).cloned() {
+            if let Err(e) = session.unpause(&handle).await {
+                self.finish_with_error(&id, format!("Failed to resume torrent: {e}"))
+                    .await;
+                return Err(e);
+            }
+            {
+                let mut guard = self.items.write().await;
+                if let Some(it) = guard.iter_mut().find(|i| i.id == id) {
+                    it.status = DownloadStatus::Downloading;
+                }
+            }
+            self.spawn_torrent_monitor(id, handle);
+            return Ok(());
+        }
+
+        let add = match Self::build_add_torrent(&source) {
+            Ok(a) => a,
+            Err(e) => {
+                self.finish_with_error(&id, format!("{e}")).await;
+                return Err(e);
+            }
+        };
+
+        let opts = AddTorrentOptions {
+            overwrite: true,
+            output_folder: Some(save_dir.to_string_lossy().to_string()),
+            ..Default::default()
+        };
+
+        let resp = match session.add_torrent(add, Some(opts)).await {
+            Ok(r) => r,
+            Err(e) => {
+                self.finish_with_error(&id, format!("Failed to add torrent: {e}"))
+                    .await;
+                return Err(e);
+            }
+        };
+
+        let handle = match resp.into_handle() {
+            Some(h) => h,
+            None => {
+                self.finish_with_error(&id, "Torrent did not return an active handle".to_string())
+                    .await;
+                return Err(anyhow!("Torrent did not return an active handle"));
+            }
+        };
+
+        let info_hash = format!("{:?}", handle.info_hash());
+        let resolved_name = handle.name();
+
+        self.torrent_handles
+            .lock()
+            .await
+            .insert(id.clone(), handle.clone());
+
+        {
+            let mut guard = self.items.write().await;
+            if let Some(it) = guard.iter_mut().find(|i| i.id == id) {
+                it.status = DownloadStatus::Downloading;
+                it.info_hash = Some(info_hash);
+                if let Some(n) = resolved_name {
+                    if !n.trim().is_empty() {
+                        it.filename = n;
+                    }
+                }
+            }
+        }
+        self.save_state().await;
+        self.spawn_torrent_monitor(id, handle);
+        Ok(())
+    }
+
+    fn spawn_torrent_monitor(&self, id: String, handle: Arc<ManagedTorrent>) {
+        let mgr = self.clone();
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+
+        self.runtime.spawn(async move {
+            {
+                let mut cancels = mgr.active_cancels.lock().await;
+                if cancels.contains_key(&id) {
+                    return;
+                }
+                cancels.insert(id.clone(), cancel_tx);
+            }
+
+            let mut tick_count: u32 = 0;
+            loop {
+                tokio::select! {
+                    _ = cancel_rx.changed() => {
+                        break;
+                    }
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                }
+
+                let stats = handle.stats();
+                let dl_bytes = stats.progress_bytes;
+                let tot_bytes = if stats.total_bytes > 0 {
+                    Some(stats.total_bytes)
+                } else {
+                    None
+                };
+                let (dl_bps, ul_bps, peers) = if let Some(live) = &stats.live {
+                    let dl = live.download_speed.mbps * 1024.0 * 1024.0 / 8.0;
+                    let ul = live.upload_speed.mbps * 1024.0 * 1024.0 / 8.0;
+                    let p = live.snapshot.peer_stats.live;
+                    (dl, ul, p)
+                } else {
+                    (0.0, 0.0, 0)
+                };
+
+                let eta = match tot_bytes {
+                    Some(tot) if dl_bps > 10.0 && tot > dl_bytes => {
+                        Some(((tot - dl_bytes) as f64 / dl_bps) as u64)
+                    }
+                    _ => None,
+                };
+
+                let name_opt = handle.name();
+                let is_finished = stats.finished;
+
+                {
+                    let mut guard = mgr.items.write().await;
+                    if let Some(it) = guard.iter_mut().find(|i| i.id == id) {
+                        it.downloaded_override = dl_bytes;
+                        if tot_bytes.is_some() {
+                            it.total_size = tot_bytes;
+                        }
+                        if let Some(n) = name_opt {
+                            if !n.trim().is_empty() {
+                                it.filename = n;
+                            }
+                        }
+                        it.speed_bps = dl_bps;
+                        it.upload_speed_bps = ul_bps;
+                        it.peers = peers as usize;
+                        it.eta_seconds = eta;
+
+                        if is_finished {
+                            it.status = DownloadStatus::Completed;
+                            it.completed_at = Some(Utc::now());
+                            it.speed_bps = 0.0;
+                            it.eta_seconds = Some(0);
+                        } else if let Some(err) = &stats.error {
+                            it.status = DownloadStatus::Error(err.clone());
+                            it.speed_bps = 0.0;
+                            it.eta_seconds = None;
+                        } else if *cancel_rx.borrow() {
+                            it.status = DownloadStatus::Paused;
+                            it.speed_bps = 0.0;
+                            it.eta_seconds = None;
+                        }
+                    }
+                }
+
+                if is_finished || stats.error.is_some() {
+                    break;
+                }
+
+                tick_count += 1;
+                if tick_count % 6 == 0 {
+                    mgr.save_state().await;
+                }
+            }
+
+            mgr.active_cancels.lock().await.remove(&id);
+            mgr.save_state().await;
         });
     }
 
@@ -189,7 +493,12 @@ impl DownloadManager {
                     status: DownloadStatus::Error(format!("Probe failed: {e}")),
                     created_at: Utc::now(),
                     completed_at: None,
+                    kind: DownloadKind::Http,
+                    downloaded_override: 0,
+                    info_hash: None,
                     speed_bps: 0.0,
+                    upload_speed_bps: 0.0,
+                    peers: 0,
                     eta_seconds: None,
                 };
                 self.items.write().await.insert(0, item);
@@ -218,7 +527,12 @@ impl DownloadManager {
             status: DownloadStatus::Queued,
             created_at: Utc::now(),
             completed_at: None,
+            kind: DownloadKind::Http,
+            downloaded_override: 0,
+            info_hash: None,
             speed_bps: 0.0,
+            upload_speed_bps: 0.0,
+            peers: 0,
             eta_seconds: None,
         };
 
@@ -325,7 +639,23 @@ impl DownloadManager {
     pub fn start_download(&self, id: String) {
         let mgr = self.clone();
         self.runtime.spawn(async move {
-            mgr.run_download(id).await;
+            let torrent_info = {
+                let guard = mgr.items.read().await;
+                guard.iter().find(|i| i.id == id).and_then(|i| {
+                    if i.is_torrent() {
+                        Some((i.url.clone(), i.save_dir.clone()))
+                    } else {
+                        None
+                    }
+                })
+            };
+            if let Some((source, save_dir)) = torrent_info {
+                if let Err(e) = mgr.start_or_resume_torrent(id, source, save_dir).await {
+                    eprintln!("Failed to start/resume torrent: {e:#}");
+                }
+            } else {
+                mgr.run_download(id).await;
+            }
         });
     }
 
@@ -335,6 +665,22 @@ impl DownloadManager {
         self.runtime.spawn(async move {
             if let Some(tx) = mgr.active_cancels.lock().await.get(&id) {
                 let _ = tx.send(true);
+            }
+            let handle_opt = mgr.torrent_handles.lock().await.get(&id).cloned();
+            if let Some(handle) = handle_opt {
+                let session_opt = mgr.torrent_session.lock().await.clone();
+                if let Some(session) = session_opt {
+                    let _ = session.pause(&handle).await;
+                }
+                let mut guard = mgr.items.write().await;
+                if let Some(it) = guard.iter_mut().find(|i| i.id == id) {
+                    it.status = DownloadStatus::Paused;
+                    it.speed_bps = 0.0;
+                    it.upload_speed_bps = 0.0;
+                    it.eta_seconds = None;
+                }
+                drop(guard);
+                mgr.save_state().await;
             }
         });
     }
@@ -379,6 +725,15 @@ impl DownloadManager {
         self.runtime.spawn(async move {
             if let Some(tx) = mgr.active_cancels.lock().await.remove(&id) {
                 let _ = tx.send(true);
+            }
+            let handle_opt = mgr.torrent_handles.lock().await.remove(&id);
+            if let Some(handle) = handle_opt {
+                let session_opt = mgr.torrent_session.lock().await.clone();
+                if let Some(session) = session_opt {
+                    let _ = session
+                        .delete(TorrentIdOrHash::Id(handle.id()), delete_file)
+                        .await;
+                }
             }
             let removed = {
                 let mut guard = mgr.items.write().await;
@@ -966,5 +1321,59 @@ mod tests {
     #[test]
     fn test_sanitize_filename() {
         assert_eq!(sanitize_filename("my:file*name?.zip"), "my_file_name_.zip");
+    }
+
+    #[test]
+    fn test_is_torrent_source() {
+        assert!(is_torrent_source("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"));
+        assert!(is_torrent_source("https://example.com/ubuntu.torrent"));
+        assert!(is_torrent_source("https://example.com/ubuntu.torrent?token=abc"));
+        assert!(is_torrent_source(r"C:\Users\me\Downloads\file.torrent"));
+        assert!(!is_torrent_source("https://example.com/file.zip"));
+        assert!(!is_torrent_source("https://example.com/torrent-guide.html"));
+    }
+
+    #[test]
+    fn test_extract_torrent_display_name() {
+        let magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Ubuntu+24.04";
+        assert_eq!(
+            DownloadManager::extract_torrent_display_name(magnet, None),
+            "Ubuntu 24.04"
+        );
+        assert_eq!(
+            DownloadManager::extract_torrent_display_name(r"C:\tmp\my_archive.torrent", None),
+            "my_archive"
+        );
+        assert_eq!(
+            DownloadManager::extract_torrent_display_name(magnet, Some("Custom Name".to_string())),
+            "Custom Name"
+        );
+    }
+
+    #[test]
+    fn test_torrent_downloaded_bytes_override() {
+        let item = DownloadItem {
+            id: "t1".into(),
+            url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(),
+            filename: "sample".into(),
+            save_dir: PathBuf::from("."),
+            total_size: Some(1000),
+            supports_ranges: true,
+            num_threads: 1,
+            segments: vec![],
+            status: DownloadStatus::Downloading,
+            created_at: Utc::now(),
+            completed_at: None,
+            kind: DownloadKind::Torrent,
+            downloaded_override: 250,
+            info_hash: None,
+            speed_bps: 0.0,
+            upload_speed_bps: 0.0,
+            peers: 3,
+            eta_seconds: None,
+        };
+        assert!(item.is_torrent());
+        assert_eq!(item.downloaded_bytes(), 250);
+        assert!((item.progress() - 0.25).abs() < 1e-6);
     }
 }

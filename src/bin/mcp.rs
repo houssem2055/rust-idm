@@ -126,14 +126,14 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "add_download",
-            "description": "Start a new multi-threaded download in RustIDM Pro",
+            "description": "Start a new multi-threaded HTTP/HTTPS download or BitTorrent (magnet link / .torrent file) download in RustIDM Pro",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "url": { "type": "string", "description": "HTTP or HTTPS URL to download" },
+                    "url": { "type": "string", "description": "HTTP/HTTPS URL, magnet:? link, or local/remote .torrent path to download" },
                     "save_dir": { "type": "string", "description": "Optional destination folder path" },
-                    "filename": { "type": "string", "description": "Optional custom filename" },
-                    "threads": { "type": "integer", "minimum": 1, "maximum": 16, "description": "Number of parallel connections (default 8)" }
+                    "filename": { "type": "string", "description": "Optional custom filename (for HTTP downloads)" },
+                    "threads": { "type": "integer", "minimum": 1, "maximum": 16, "description": "Number of parallel connections for HTTP downloads (default 8)" }
                 },
                 "required": ["url"]
             }

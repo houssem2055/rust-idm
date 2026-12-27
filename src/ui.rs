@@ -249,6 +249,7 @@ pub struct RustIdmApp {
     show_qr_modal: bool,
     show_shortcuts_modal: bool,
     show_status_modal: bool,
+    status_cache: Option<Vec<(&'static str, bool)>>,
     show_settings_modal: bool,
     compact_view: bool,
     sidebar_collapsed: bool,
@@ -349,6 +350,7 @@ impl RustIdmApp {
             show_qr_modal: false,
             show_shortcuts_modal: false,
             show_status_modal: false,
+            status_cache: None,
             show_settings_modal: false,
             compact_view: false,
             sidebar_collapsed: false,
@@ -2697,36 +2699,44 @@ impl eframe::App for RustIdmApp {
                 });
         }
 
-        // System Status / Diagnostics Modal
+        // System Status / Diagnostics Modal (cached + hidden CREATE_NO_WINDOW so CMD never flashes!)
         if self.show_status_modal {
-            let has_tool = |name: &str| -> bool {
-                std::process::Command::new(name)
-                    .arg("--version")
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false)
-            };
+            if self.status_cache.is_none() {
+                let has_tool = |name: &str| -> bool {
+                    let mut cmd = std::process::Command::new(name);
+                    cmd.arg("--version")
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null());
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+                    }
+                    cmd.status().map(|s| s.success()).unwrap_or(false)
+                };
+                self.status_cache = Some(vec![
+                    ("yt-dlp (video/audio)", has_tool("yt-dlp")),
+                    ("ffmpeg (merge/convert)", has_tool("ffmpeg")),
+                    ("curl (FTP/FTPS)", has_tool("curl")),
+                    ("deno (JS runtime)", has_tool("deno")),
+                ]);
+            }
             egui::Window::new("System Status & Diagnostics")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.set_width(380.0);
-                    for (label, ok) in [
-                        ("yt-dlp (video/audio)", has_tool("yt-dlp")),
-                        ("ffmpeg (merge/convert)", has_tool("ffmpeg")),
-                        ("curl (FTP/FTPS)", has_tool("curl")),
-                        ("deno (JS runtime)", has_tool("deno")),
-                    ] {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(if ok { "●" } else { "○" })
-                                    .color(if ok { STATUS_SUCCESS } else { TEXT_SECONDARY }),
-                            );
-                            ui.label(format!("{label}: {}", if ok { "Installed" } else { "Not found" }));
-                        });
+                    if let Some(tools) = &self.status_cache {
+                        for &(label, ok) in tools {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(if ok { "●" } else { "○" })
+                                        .color(if ok { STATUS_SUCCESS } else { TEXT_SECONDARY }),
+                                );
+                                ui.label(format!("{label}: {}", if ok { "Installed" } else { "Not found" }));
+                            });
+                        }
                     }
                     ui.separator();
                     ui.label(format!("Version: v{CURRENT_VERSION}"));
@@ -2740,9 +2750,14 @@ impl eframe::App for RustIdmApp {
                         }
                     ));
                     ui.add_space(8.0);
-                    if ui.button("Close").clicked() {
-                        self.show_status_modal = false;
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Re-check").clicked() {
+                            self.status_cache = None;
+                        }
+                        if ui.button("Close").clicked() {
+                            self.show_status_modal = false;
+                        }
+                    });
                 });
         }
 

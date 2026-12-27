@@ -1782,9 +1782,14 @@ impl DownloadManager {
             );
             #[cfg(windows)]
             {
-                let _ = std::process::Command::new("shutdown")
-                    .args(["/s", "/t", "60"])
-                    .spawn();
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    let _ = std::process::Command::new("shutdown")
+                        .args(["/s", "/t", "60"])
+                        .creation_flags(0x0800_0000)
+                        .spawn();
+                }
             }
             #[cfg(not(windows))]
             {

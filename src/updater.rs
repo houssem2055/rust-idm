@@ -311,6 +311,82 @@ fn launch_replace_and_restart(
     std::process::exit(0);
 }
 
+/// Path of the previous executable backup created by the self-updater.
+pub fn backup_exe_path() -> Option<std::path::PathBuf> {
+    let cur = std::env::current_exe().ok()?;
+    let mut bak = cur.as_os_str().to_os_string();
+    bak.push(".bak");
+    Some(std::path::PathBuf::from(bak))
+}
+
+/// Returns true if a `.bak` executable backup exists and can be restored.
+pub fn has_backup_exe() -> bool {
+    backup_exe_path().map(|p| p.exists()).unwrap_or(false)
+}
+
+/// Restores `<current_exe>.bak` over the current binary and restarts the app.
+pub fn rollback_from_backup() -> Result<(), String> {
+    let current_exe = std::env::current_exe().map_err(|e| format!("current_exe error: {e}"))?;
+    let bak = backup_exe_path().ok_or_else(|| "Cannot determine backup path".to_string())?;
+    if !bak.exists() {
+        return Err("No backup executable (.bak) found".to_string());
+    }
+    let stage_dir = std::env::temp_dir().join("rust-idm-rollback");
+    let _ = std::fs::create_dir_all(&stage_dir);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script_path = stage_dir.join("rollback.bat");
+        let script = format!(
+            "@echo off\r\n\
+             timeout /t 2 /nobreak >nul\r\n\
+             copy /Y \"{}\" \"{}\" >nul\r\n\
+             start \"\" \"{}\"\r\n\
+             rmdir /S /Q \"{}\"\r\n",
+            bak.to_string_lossy(),
+            current_exe.to_string_lossy(),
+            current_exe.to_string_lossy(),
+            stage_dir.to_string_lossy()
+        );
+        std::fs::write(&script_path, script).map_err(|e| format!("Script write error: {e}"))?;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", "/min", &script_path.to_string_lossy()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to launch rollback script: {e}"))?;
+    }
+
+    #[cfg(not(windows))]
+    {
+        let script_path = stage_dir.join("rollback.sh");
+        let script = format!(
+            "#!/bin/sh\n\
+             sleep 2\n\
+             cp -f \"{}\" \"{}\"\n\
+             chmod +x \"{}\"\n\
+             \"{}\" &\n\
+             rm -rf \"{}\"\n",
+            bak.to_string_lossy(),
+            current_exe.to_string_lossy(),
+            current_exe.to_string_lossy(),
+            current_exe.to_string_lossy(),
+            stage_dir.to_string_lossy()
+        );
+        std::fs::write(&script_path, script).map_err(|e| format!("Script write error: {e}"))?;
+        let _ = std::process::Command::new("chmod")
+            .args(["+x", &script_path.to_string_lossy()])
+            .status();
+        std::process::Command::new("sh")
+            .arg(&script_path)
+            .spawn()
+            .map_err(|e| format!("Failed to launch rollback script: {e}"))?;
+    }
+
+    std::process::exit(0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,5 +399,11 @@ mod tests {
         assert!(!is_newer_version("0.2.0", "v0.2.0"));
         assert!(!is_newer_version("0.3.0", "v0.2.0"));
         assert!(!is_newer_version("0.2.0", ""));
+    }
+
+    #[test]
+    fn test_backup_exe_path_ends_with_bak() {
+        let p = backup_exe_path().expect("backup path should resolve");
+        assert!(p.to_string_lossy().ends_with(".bak"));
     }
 }

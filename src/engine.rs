@@ -95,6 +95,11 @@ pub struct DownloadManager {
     pub auto_subtitles: Arc<AtomicBool>,
     pub auto_extract_zip: Arc<AtomicBool>,
     pub embed_metadata: Arc<AtomicBool>,
+    pub proxy_url: Arc<std::sync::Mutex<String>>,
+    pub cookies_path: Arc<std::sync::Mutex<String>>,
+    pub schedule_enabled: Arc<AtomicBool>,
+    pub schedule_start_hour: Arc<AtomicUsize>,
+    pub schedule_end_hour: Arc<AtomicUsize>,
     pub max_concurrent: Arc<AtomicUsize>,
     rate_limiter: Arc<RateLimiter>,
 }
@@ -150,8 +155,52 @@ impl DownloadManager {
             auto_subtitles: Arc::new(AtomicBool::new(false)),
             auto_extract_zip: Arc::new(AtomicBool::new(false)),
             embed_metadata: Arc::new(AtomicBool::new(false)),
+            proxy_url: Arc::new(std::sync::Mutex::new(String::new())),
+            cookies_path: Arc::new(std::sync::Mutex::new(String::new())),
+            schedule_enabled: Arc::new(AtomicBool::new(false)),
+            schedule_start_hour: Arc::new(AtomicUsize::new(1)),
+            schedule_end_hour: Arc::new(AtomicUsize::new(7)),
             max_concurrent: Arc::new(AtomicUsize::new(0)),
             rate_limiter,
+        }
+    }
+
+    /// Returns a `reqwest::Client` configured with `proxy_url` if set and valid.
+    pub fn active_client(&self) -> Client {
+        let proxy = self
+            .proxy_url
+            .lock()
+            .ok()
+            .map(|p| p.trim().to_string())
+            .unwrap_or_default();
+        if !proxy.is_empty() {
+            if let Ok(p) = reqwest::Proxy::all(&proxy) {
+                if let Ok(c) = Client::builder()
+                    .user_agent("RustIDM/0.9 (Multi-Segment Download Manager)")
+                    .connect_timeout(Duration::from_secs(20))
+                    .pool_max_idle_per_host(2)
+                    .pool_idle_timeout(Duration::from_secs(15))
+                    .proxy(p)
+                    .build()
+                {
+                    return c;
+                }
+            }
+        }
+        self.client.clone()
+    }
+
+    /// Pure helper: checks whether `hour` (0..=23) falls inside `[start, end)` (supports midnight wrap).
+    pub fn is_within_schedule(hour: u32, start: u32, end: u32) -> bool {
+        let h = hour % 24;
+        let s = start % 24;
+        let e = end % 24;
+        if s == e {
+            true
+        } else if s < e {
+            h >= s && h < e
+        } else {
+            h >= s || h < e
         }
     }
 
@@ -520,7 +569,8 @@ impl DownloadManager {
 
         // Resolve share links (Google Drive, Dropbox, OneDrive, MediaFire, GitHub),
         // video sites (yt-dlp), and MEGA links.
-        let resolved = match resolvers::resolve_url_async(&self.client, &url).await {
+        let active = self.active_client();
+        let resolved = match resolvers::resolve_url_async(&active, &url).await {
             Ok(r) => r,
             Err(e) => {
                 let fallback_name = custom_filename
@@ -723,6 +773,18 @@ impl DownloadManager {
                     if mgr_c.embed_metadata.load(Ordering::Relaxed) {
                         cmd.args(["--embed-thumbnail", "--embed-metadata", "--embed-chapters"]);
                     }
+                    if let Ok(proxy) = mgr_c.proxy_url.lock() {
+                        let p = proxy.trim();
+                        if !p.is_empty() {
+                            cmd.args(["--proxy", p]);
+                        }
+                    }
+                    if let Ok(cookies) = mgr_c.cookies_path.lock() {
+                        let c = cookies.trim();
+                        if !c.is_empty() && Path::new(c).exists() {
+                            cmd.args(["--cookies", c]);
+                        }
+                    }
                     cmd.args(format.ytdlp_args());
                     let tmpl = dir_c.join("%(title)s.%(ext)s");
                     cmd.args(["-o", &tmpl.to_string_lossy(), &url_c]);
@@ -861,7 +923,8 @@ impl DownloadManager {
         let mut filename: Option<String> = None;
 
         // 1. Try HEAD request
-        if let Ok(resp) = self.client.head(url).send().await {
+        let client = self.active_client();
+        if let Ok(resp) = client.head(url).send().await {
             if resp.status().is_success() {
                 if let Some(len) = resp
                     .headers()
@@ -1310,7 +1373,7 @@ impl DownloadManager {
             if seg.done {
                 continue;
             }
-            let client = self.client.clone();
+            let client = self.active_client();
             let url = item.url.clone();
             let file_c = file.clone();
             let dl_counter = seg_downloaded[idx].clone();
@@ -1948,5 +2011,18 @@ mod tests {
         assert_eq!(spd, Some((4 * 1024 * 1024) as f64));
         assert_eq!(eta, Some(18));
         assert!(parse_ytdlp_progress("some random log line").is_none());
+    }
+
+    #[test]
+    fn test_is_within_schedule() {
+        assert!(DownloadManager::is_within_schedule(10, 8, 18));
+        assert!(!DownloadManager::is_within_schedule(18, 8, 18));
+        assert!(!DownloadManager::is_within_schedule(7, 8, 18));
+        // Overnight wrap: 23:00 -> 06:00
+        assert!(DownloadManager::is_within_schedule(23, 23, 6));
+        assert!(DownloadManager::is_within_schedule(2, 23, 6));
+        assert!(!DownloadManager::is_within_schedule(12, 23, 6));
+        // Same start/end means always allowed
+        assert!(DownloadManager::is_within_schedule(14, 0, 0));
     }
 }

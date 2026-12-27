@@ -163,6 +163,8 @@ pub struct RustIdmApp {
     pending_queue: Arc<Mutex<Vec<PendingDownload>>>,
     api_pin: Arc<Mutex<Option<String>>>,
     api_pin_input: String,
+    proxy_input: String,
+    has_backup: bool,
     _tray_handles: Option<TrayHandles>,
     minimize_to_tray: bool,
     deep_sleep_trimmed: bool,
@@ -266,6 +268,8 @@ impl RustIdmApp {
             pending_queue,
             api_pin,
             api_pin_input: String::new(),
+            proxy_input: String::new(),
+            has_backup: rust_idm::updater::has_backup_exe(),
             _tray_handles: tray_handles,
             minimize_to_tray: true,
             deep_sleep_trimmed: false,
@@ -993,6 +997,91 @@ impl eframe::App for RustIdmApp {
                                 }
                             }
                         });
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Proxy:").size(11.0).color(TEXT_SECONDARY));
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut self.proxy_input)
+                                        .hint_text("http/socks5://...")
+                                        .desired_width(108.0),
+                                )
+                                .on_hover_text("HTTP/HTTPS proxy for downloads & HTTP/SOCKS5 for yt-dlp")
+                                .changed()
+                            {
+                                if let Ok(mut p) = self.manager.proxy_url.lock() {
+                                    *p = self.proxy_input.trim().to_string();
+                                }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            let has_cookies = self
+                                .manager
+                                .cookies_path
+                                .lock()
+                                .map(|c| !c.is_empty())
+                                .unwrap_or(false);
+                            if ui
+                                .button(if has_cookies { "🍪 Cookies ✓" } else { "🍪 Cookies..." })
+                                .on_hover_text("Pick Netscape cookies.txt for yt-dlp logins")
+                                .clicked()
+                            {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .add_filter("Cookies", &["txt"])
+                                    .pick_file()
+                                {
+                                    if let Ok(mut c) = self.manager.cookies_path.lock() {
+                                        *c = path.to_string_lossy().to_string();
+                                    }
+                                    self.protocol_status = Some("✓ Cookies loaded".to_string());
+                                }
+                            }
+                            if has_cookies && ui.button("✕").on_hover_text("Clear cookies.txt").clicked() {
+                                if let Ok(mut c) = self.manager.cookies_path.lock() {
+                                    c.clear();
+                                }
+                            }
+                        });
+                        let mut sched_on = self
+                            .manager
+                            .schedule_enabled
+                            .load(Ordering::Relaxed);
+                        if ui
+                            .checkbox(&mut sched_on, "Night Schedule")
+                            .on_hover_text("Restrict auto-schedule window (hours 0-23)")
+                            .changed()
+                        {
+                            self.manager
+                                .schedule_enabled
+                                .store(sched_on, Ordering::Relaxed);
+                        }
+                        if sched_on {
+                            ui.horizontal(|ui| {
+                                let mut s_hr = self.manager.schedule_start_hour.load(Ordering::Relaxed);
+                                let mut e_hr = self.manager.schedule_end_hour.load(Ordering::Relaxed);
+                                ui.label(egui::RichText::new("From").size(10.0).color(TEXT_SECONDARY));
+                                if ui.add(egui::DragValue::new(&mut s_hr).range(0..=23).suffix("h")).changed() {
+                                    self.manager.schedule_start_hour.store(s_hr, Ordering::Relaxed);
+                                }
+                                ui.label(egui::RichText::new("to").size(10.0).color(TEXT_SECONDARY));
+                                if ui.add(egui::DragValue::new(&mut e_hr).range(0..=23).suffix("h")).changed() {
+                                    self.manager.schedule_end_hour.store(e_hr, Ordering::Relaxed);
+                                }
+                            });
+                        }
+                        if self.has_backup {
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), 24.0],
+                                    egui::Button::new("↩ Rollback Update"),
+                                )
+                                .on_hover_text("Restore previous .bak executable and restart")
+                                .clicked()
+                            {
+                                if let Err(e) = rust_idm::updater::rollback_from_backup() {
+                                    self.protocol_status = Some(format!("✗ {e}"));
+                                }
+                            }
+                        }
                         ui.horizontal(|ui| {
                             let cur_max = self.manager.max_concurrent.load(Ordering::Relaxed);
                             let label = if cur_max == 0 {

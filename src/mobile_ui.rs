@@ -312,6 +312,17 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
         <option value="tr">TR</option>
         <option value="ru">RU</option>
         <option value="zh">ZH</option>
+        <option value="hi">HI</option>
+        <option value="bn">BN</option>
+        <option value="ur">UR</option>
+        <option value="fa">FA</option>
+        <option value="id">ID</option>
+        <option value="ja">JA</option>
+        <option value="ko">KO</option>
+        <option value="it">IT</option>
+        <option value="nl">NL</option>
+        <option value="pl">PL</option>
+        <option value="vi">VI</option>
       </select>
       <div id="connPill" class="pill online">● Connected</div>
     </div>
@@ -379,7 +390,18 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
       pt: { all:"Todos", active:"Ativos", torrent:"Torrents", paused:"Pausados", done:"Concluídos", error:"Erros", add:"Adicionar download", start:"Iniciar", cancel:"Cancelar", online:"● Conectado", offline:"○ Offline" },
       tr: { all:"Tümü", active:"Aktif", torrent:"Torrentler", paused:"Duraklatıldı", done:"Tamamlandı", error:"Hatalar", add:"İndirme ekle", start:"Başlat", cancel:"İptal", online:"● Bağlı", offline:"○ Çevrimdışı" },
       ru: { all:"Все", active:"Активные", torrent:"Торренты", paused:"На паузе", done:"Завершены", error:"Ошибки", add:"Добавить загрузку", start:"Начать", cancel:"Отмена", online:"● Подключено", offline:"○ Офлайн" },
-      zh: { all:"全部", active:"进行中", torrent:"种子", paused:"已暂停", done:"已完成", error:"错误", add:"添加下载或种子", start:"开始下载", cancel:"取消", online:"● 已连接", offline:"○ 离线" }
+      zh: { all:"全部", active:"进行中", torrent:"种子", paused:"已暂停", done:"已完成", error:"错误", add:"添加下载或种子", start:"开始下载", cancel:"取消", online:"● 已连接", offline:"○ 离线" },
+      hi: { all:"सभी", active:"सक्रिय", torrent:"टोरेंट", paused:"रुका हुआ", done:"पूर्ण", error:"त्रुटियां", add:"डाउनलोड जोड़ें", start:"शुरू करें", cancel:"रद्द करें", online:"● जुड़ा हुआ", offline:"○ ऑफ़लाइन" },
+      bn: { all:"সব", active:"সক্রিয়", torrent:"টরেন্ট", paused:"বিরতি", done:"সম্পন্ন", error:"ত্রুটি", add:"ডাউনলোড যোগ করুন", start:"শুরু করুন", cancel:"বাতিল", online:"● সংযুক্ত", offline:"○ অফলাইন" },
+      ur: { all:"سب", active:"فعال", torrent:"ٹورینٹس", paused:"رکا ہوا", done:"مکمل", error:"خرابیاں", add:"ڈاؤن لوڈ شامل کریں", start:"شروع کریں", cancel:"منسوخ", online:"● منسلک", offline:"○ آف لائن" },
+      fa: { all:"همه", active:"فعال", torrent:"تورنت‌ها", paused:"متوقف", done:"تکمیل‌شده", error:"خطاها", add:"افزودن دانلود", start:"شروع", cancel:"لغو", online:"● متصل", offline:"○ آفلاین" },
+      id: { all:"Semua", active:"Aktif", torrent:"Torrent", paused:"Dijeda", done:"Selesai", error:"Galat", add:"Tambah Unduhan", start:"Mulai", cancel:"Batal", online:"● Terhubung", offline:"○ Offline" },
+      ja: { all:"すべて", active:"実行中", torrent:"トレント", paused:"一時停止", done:"完了", error:"エラー", add:"ダウンロード追加", start:"開始", cancel:"キャンセル", online:"● 接続中", offline:"○ オフライン" },
+      ko: { all:"전체", active:"진행 중", torrent:"토렌트", paused:"일시정지", done:"완료", error:"오류", add:"다운로드 추가", start:"시작", cancel:"취소", online:"● 연결됨", offline:"○ 오프라인" },
+      it: { all:"Tutti", active:"Attivi", torrent:"Torrent", paused:"In pausa", done:"Completati", error:"Errori", add:"Aggiungi download", start:"Avvia", cancel:"Annulla", online:"● Connesso", offline:"○ Offline" },
+      nl: { all:"Alle", active:"Actief", torrent:"Torrents", paused:"Gepauzeerd", done:"Voltooid", error:"Fouten", add:"Download toevoegen", start:"Starten", cancel:"Annuleren", online:"● Verbonden", offline:"○ Offline" },
+      pl: { all:"Wszystkie", active:"Aktywne", torrent:"Torrenty", paused:"Wstrzymane", done:"Ukończone", error:"Błędy", add:"Dodaj pobieranie", start:"Rozpocznij", cancel:"Anuluj", online:"● Połączono", offline:"○ Offline" },
+      vi: { all:"Tất cả", active:"Đang tải", torrent:"Torrent", paused:"Tạm dừng", done:"Hoàn tất", error:"Lỗi", add:"Thêm tải xuống", start:"Bắt đầu", cancel:"Hủy", online:"● Đã kết nối", offline:"○ Ngoại tuyến" }
     };
     const langSel = document.getElementById("langSel");
     let curLang = localStorage.getItem("rustidm_lang") || (navigator.language || "en").slice(0, 2);
@@ -388,7 +410,7 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
 
     function applyLang() {
       const t = I18N[curLang] || I18N.en;
-      document.documentElement.dir = curLang === "ar" ? "rtl" : "ltr";
+      document.documentElement.dir = ["ar", "ur", "fa"].includes(curLang) ? "rtl" : "ltr";
       document.querySelectorAll("#filters .chip").forEach((c) => {
         if (t[c.dataset.f]) c.textContent = t[c.dataset.f];
       });

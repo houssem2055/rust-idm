@@ -268,8 +268,8 @@ impl eframe::App for RustIdmApp {
 
         self.poll_clipboard();
 
-        // Lazily load system Unicode font fallback (Arabic/Cyrillic/CJK) only when non-English is selected
-        if !self.fonts_loaded && matches!(self.lang, Lang::Ar | Lang::Ru | Lang::Zh) {
+        // Lazily load system Unicode font fallback for non-Latin scripts (Arabic, Urdu, Persian, CJK, Cyrillic, Hindi, Bengali, etc.)
+        if !self.fonts_loaded && self.lang.needs_unicode_font() {
             install_unicode_fallback_font(ctx);
             self.fonts_loaded = true;
         }
@@ -529,9 +529,7 @@ impl eframe::App for RustIdmApp {
                                     if ui.selectable_label(self.lang == l, l.label()).clicked() {
                                         self.lang = l;
                                         save_lang(l);
-                                        if !self.fonts_loaded
-                                            && matches!(l, Lang::Ar | Lang::Ru | Lang::Zh)
-                                        {
+                                        if !self.fonts_loaded && l.needs_unicode_font() {
                                             install_unicode_fallback_font(ctx);
                                             self.fonts_loaded = true;
                                         }
@@ -1746,18 +1744,23 @@ fn install_unicode_fallback_font(ctx: &egui::Context) {
             r"C:\Windows\Fonts\segoeui.ttf",
             r"C:\Windows\Fonts\tahoma.ttf",
             r"C:\Windows\Fonts\arial.ttf",
+            r"C:\Windows\Fonts\Nirmala.ttf",
             r"C:\Windows\Fonts\msyh.ttc",
+            r"C:\Windows\Fonts\msgothic.ttc",
+            r"C:\Windows\Fonts\malgun.ttf",
         ]
     } else if cfg!(target_os = "macos") {
         &[
             "/System/Library/Fonts/SFNS.ttf",
             "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
             "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/System/Library/Fonts/AppleSDGothicNeo.ttc",
         ]
     } else {
         &[
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
         ]
     };
 

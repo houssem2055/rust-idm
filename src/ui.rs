@@ -2,6 +2,7 @@ use rust_idm::engine::DownloadManager;
 use rust_idm::i18n::{tr, Lang};
 use rust_idm::models::{
     format_bytes, format_eta, format_speed, is_torrent_source, DownloadItem, DownloadStatus,
+    MediaFormat,
 };
 use rust_idm::server::{PendingDownload, LISTEN_PORT};
 use rust_idm::updater::{self, UpdateInfo, CURRENT_VERSION};
@@ -110,6 +111,7 @@ pub struct RustIdmApp {
     new_filename: String,
     new_save_dir: PathBuf,
     new_threads: usize,
+    new_media_format: MediaFormat,
     url_error: Option<String>,
 
     // Delete confirmation
@@ -120,6 +122,7 @@ pub struct RustIdmApp {
     // Incoming download confirmation modal
     pending_modal: Option<PendingDownload>,
     pending_filename_input: String,
+    pending_media_format: MediaFormat,
 
     // Auto-updater
     available_update: Arc<Mutex<Option<UpdateInfo>>>,
@@ -182,12 +185,14 @@ impl RustIdmApp {
             new_filename: String::new(),
             new_save_dir: default_dir,
             new_threads: 8,
+            new_media_format: MediaFormat::Best,
             url_error: None,
             confirm_delete_id: None,
             confirm_delete_bulk: Vec::new(),
             delete_disk_file: false,
             pending_modal: None,
             pending_filename_input: String::new(),
+            pending_media_format: MediaFormat::Best,
             available_update,
             update_status,
             update_dismissed: false,
@@ -1283,11 +1288,29 @@ impl eframe::App for RustIdmApp {
                         }
                     });
 
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label("Connections (Threads):");
-                        ui.add(egui::Slider::new(&mut self.new_threads, 1..=16));
-                    });
+                    if rust_idm::resolvers::is_video_url(&self.new_url) {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Format / Quality:");
+                            egui::ComboBox::from_id_salt("new_media_format")
+                                .selected_text(self.new_media_format.label())
+                                .show_ui(ui, |ui| {
+                                    for &fmt in MediaFormat::ALL {
+                                        ui.selectable_value(
+                                            &mut self.new_media_format,
+                                            fmt,
+                                            fmt.label(),
+                                        );
+                                    }
+                                });
+                        });
+                    } else {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Connections (Threads):");
+                            ui.add(egui::Slider::new(&mut self.new_threads, 1..=16));
+                        });
+                    }
 
                     if let Some(err) = &self.url_error {
                         ui.colored_label(STATUS_ERROR, err);
@@ -1306,11 +1329,12 @@ impl eframe::App for RustIdmApp {
                                 } else {
                                     Some(self.new_filename.trim().to_string())
                                 };
-                                self.manager.add_download(
+                                self.manager.add_download_with_format(
                                     trimmed,
                                     self.new_save_dir.clone(),
                                     custom,
                                     self.new_threads,
+                                    self.new_media_format,
                                 );
                                 self.new_url.clear();
                                 self.new_filename.clear();
@@ -1381,7 +1405,23 @@ impl eframe::App for RustIdmApp {
                         }
                     });
 
-                    if !is_torr {
+                    if rust_idm::resolvers::is_video_url(&pending.url) {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Format / Quality:");
+                            egui::ComboBox::from_id_salt("pending_media_format")
+                                .selected_text(self.pending_media_format.label())
+                                .show_ui(ui, |ui| {
+                                    for &fmt in MediaFormat::ALL {
+                                        ui.selectable_value(
+                                            &mut self.pending_media_format,
+                                            fmt,
+                                            fmt.label(),
+                                        );
+                                    }
+                                });
+                        });
+                    } else if !is_torr {
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             ui.label("Connections (Threads):");
@@ -1424,11 +1464,12 @@ impl eframe::App for RustIdmApp {
                             Some(t.to_string())
                         }
                     };
-                    self.manager.add_download(
+                    self.manager.add_download_with_format(
                         pending.url,
                         pending.save_dir,
                         custom,
                         pending.threads,
+                        self.pending_media_format,
                     );
                     self.pending_filename_input.clear();
                 }

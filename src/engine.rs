@@ -1,4 +1,6 @@
-use crate::models::{is_torrent_source, DownloadItem, DownloadKind, DownloadStatus, SegmentState};
+use crate::models::{
+    is_torrent_source, DownloadItem, DownloadKind, DownloadStatus, MediaFormat, SegmentState,
+};
 use crate::notify;
 use crate::resolvers::{self, ResolvedSource};
 use anyhow::{anyhow, Context, Result};
@@ -160,6 +162,17 @@ impl DownloadManager {
         custom_filename: Option<String>,
         num_threads: usize,
     ) {
+        self.add_download_with_format(url, save_dir, custom_filename, num_threads, MediaFormat::Best);
+    }
+
+    pub fn add_download_with_format(
+        &self,
+        url: String,
+        save_dir: PathBuf,
+        custom_filename: Option<String>,
+        num_threads: usize,
+        format: MediaFormat,
+    ) {
         if is_torrent_source(&url) {
             self.add_torrent(url, save_dir, custom_filename);
             return;
@@ -168,7 +181,7 @@ impl DownloadManager {
         let threads = num_threads.clamp(1, 16);
         self.runtime.spawn(async move {
             if let Err(e) = mgr
-                .add_download_async(url, save_dir, custom_filename, threads)
+                .add_download_async(url, save_dir, custom_filename, threads, format)
                 .await
             {
                 eprintln!("Failed to add download: {e:#}");
@@ -487,6 +500,7 @@ impl DownloadManager {
         save_dir: PathBuf,
         custom_filename: Option<String>,
         num_threads: usize,
+        format: MediaFormat,
     ) -> Result<()> {
         let _ = std::fs::create_dir_all(&save_dir);
 
@@ -535,6 +549,7 @@ impl DownloadManager {
                         "yt-dlp",
                         &["yt-dlp"],
                         "Install yt-dlp to download videos (e.g. winget install yt-dlp.yt-dlp)",
+                        format,
                     )
                     .await;
             }
@@ -547,6 +562,7 @@ impl DownloadManager {
                         "MEGA",
                         &["mega-get", "megadl"],
                         "Install MEGAcmd or megatools to download MEGA links",
+                        MediaFormat::Best,
                     )
                     .await;
             }
@@ -629,6 +645,7 @@ impl DownloadManager {
         label: &'static str,
         candidates: &[&'static str],
         install_hint: &'static str,
+        format: MediaFormat,
     ) -> Result<()> {
         let id = Uuid::new_v4().to_string();
         let display_name = custom_filename
@@ -667,6 +684,7 @@ impl DownloadManager {
             for tool in &candidates_owned {
                 let mut cmd = std::process::Command::new(tool);
                 if tool == "yt-dlp" {
+                    cmd.args(format.ytdlp_args());
                     let tmpl = dir_c.join("%(title)s.%(ext)s");
                     cmd.args(["-o", &tmpl.to_string_lossy(), &url_c]);
                 } else if tool == "megadl" {
@@ -1573,5 +1591,14 @@ mod tests {
         assert!(item.is_torrent());
         assert_eq!(item.downloaded_bytes(), 250);
         assert!((item.progress() - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_media_format_ytdlp_args() {
+        assert!(MediaFormat::Best.ytdlp_args().is_empty());
+        assert!(MediaFormat::Mp4_1080p.ytdlp_args().contains(&"mp4"));
+        assert!(MediaFormat::Mp4_720p.ytdlp_args().contains(&"bestvideo[height<=720]+bestaudio/best[height<=720]"));
+        assert!(MediaFormat::Mp3Audio.ytdlp_args().contains(&"mp3"));
+        assert!(MediaFormat::M4aAudio.ytdlp_args().contains(&"m4a"));
     }
 }

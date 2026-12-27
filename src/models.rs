@@ -9,6 +9,74 @@ pub enum DownloadKind {
     Torrent,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum MediaFormat {
+    #[default]
+    Best,
+    Mp4_1080p,
+    Mp4_720p,
+    Mp4_480p,
+    Mp4_360p,
+    Mp3Audio,
+    M4aAudio,
+}
+
+impl MediaFormat {
+    pub const ALL: &'static [MediaFormat] = &[
+        MediaFormat::Best,
+        MediaFormat::Mp4_1080p,
+        MediaFormat::Mp4_720p,
+        MediaFormat::Mp4_480p,
+        MediaFormat::Mp4_360p,
+        MediaFormat::Mp3Audio,
+        MediaFormat::M4aAudio,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MediaFormat::Best => "Best Quality (Auto)",
+            MediaFormat::Mp4_1080p => "MP4 • 1080p (Full HD)",
+            MediaFormat::Mp4_720p => "MP4 • 720p (HD)",
+            MediaFormat::Mp4_480p => "MP4 • 480p (SD)",
+            MediaFormat::Mp4_360p => "MP4 • 360p (Small)",
+            MediaFormat::Mp3Audio => "MP3 • Audio Only",
+            MediaFormat::M4aAudio => "M4A • Audio Only",
+        }
+    }
+
+    pub fn ytdlp_args(self) -> &'static [&'static str] {
+        match self {
+            MediaFormat::Best => &[],
+            MediaFormat::Mp4_1080p => &[
+                "-f",
+                "bestvideo[height<=1080]+bestaudio/best[height<=1080]",
+                "--merge-output-format",
+                "mp4",
+            ],
+            MediaFormat::Mp4_720p => &[
+                "-f",
+                "bestvideo[height<=720]+bestaudio/best[height<=720]",
+                "--merge-output-format",
+                "mp4",
+            ],
+            MediaFormat::Mp4_480p => &[
+                "-f",
+                "bestvideo[height<=480]+bestaudio/best[height<=480]",
+                "--merge-output-format",
+                "mp4",
+            ],
+            MediaFormat::Mp4_360p => &[
+                "-f",
+                "bestvideo[height<=360]+bestaudio/best[height<=360]",
+                "--merge-output-format",
+                "mp4",
+            ],
+            MediaFormat::Mp3Audio => &["-x", "--audio-format", "mp3", "--audio-quality", "0"],
+            MediaFormat::M4aAudio => &["-x", "--audio-format", "m4a", "--audio-quality", "0"],
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadStatus {
     Queued,

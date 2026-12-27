@@ -36,6 +36,8 @@ pub fn platform_asset_name() -> Option<&'static str> {
         Some("rust-idm-macos-apple-silicon.zip")
     } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
         Some("rust-idm-macos-intel.zip")
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some("rust-idm-linux-x64.zip")
     } else {
         None
     }

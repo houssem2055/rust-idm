@@ -38,6 +38,11 @@ jobs:
             artifact: rust-idm-macos-intel
             wix_arch: ''
             run_tests: false
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: rust-idm-linux-x64
+            wix_arch: ''
+            run_tests: true
 
     steps:
       - name: Checkout repository
@@ -47,6 +52,22 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            libxdo-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            pkg-config \
+            file \
+            fuse
 
       - name: Cache Cargo dependencies
         uses: actions/cache@v4
@@ -83,6 +104,16 @@ jobs:
           cp "target/${{ matrix.target }}/release/rust-idm" dist/
           cp "target/${{ matrix.target }}/release/rust-idm-cli" dist/
           cp "target/${{ matrix.target }}/release/rust-idm-mcp" dist/
+          cp -r browser-extension dist/browser-extension
+
+      - name: Stage artifacts (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/rust-idm" dist/
+          cp "target/${{ matrix.target }}/release/rust-idm-cli" dist/
+          cp "target/${{ matrix.target }}/release/rust-idm-mcp" dist/
+          chmod +x dist/rust-idm dist/rust-idm-cli dist/rust-idm-mcp
           cp -r browser-extension dist/browser-extension
 
       - name: Build MSI installer (Windows)
@@ -122,6 +153,59 @@ jobs:
           ln -s /Applications dmg_root/Applications
           hdiutil create -volname "RustIDM Pro" -srcfolder dmg_root -ov -format UDZO "${{ matrix.artifact }}.dmg"
 
+      - name: Build Linux packages (.deb, .tar.gz, .AppImage)
+        if: runner.os == 'Linux'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            VERSION="0.3.1"
+          fi
+
+          # 1. Universal .tar.gz (Arch, Fedora, openSUSE, any distro)
+          tar -czf "${{ matrix.artifact }}.tar.gz" -C dist .
+
+          # 2. Debian/Ubuntu/Mint/Pop!_OS/Kali .deb
+          PKG_DIR="deb_pkg"
+          mkdir -p "$PKG_DIR/DEBIAN" "$PKG_DIR/usr/bin" "$PKG_DIR/usr/share/applications" "$PKG_DIR/usr/share/icons/hicolor/128x128/apps"
+          cp dist/rust-idm dist/rust-idm-cli dist/rust-idm-mcp "$PKG_DIR/usr/bin/"
+          cp browser-extension/icons/icon128.png "$PKG_DIR/usr/share/icons/hicolor/128x128/apps/rust-idm.png"
+          cat > "$PKG_DIR/DEBIAN/control" <<EOF
+          Package: rust-idm
+          Version: $VERSION
+          Section: net
+          Priority: optional
+          Architecture: amd64
+          Maintainer: RustIDM <houssem2055@users.noreply.github.com>
+          Description: High-speed multi-threaded download manager & BitTorrent client in Rust
+          EOF
+          cat > "$PKG_DIR/usr/share/applications/rust-idm.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=RustIDM Pro
+          Comment=Multi-Threaded Download Manager & BitTorrent Client
+          Exec=/usr/bin/rust-idm %U
+          Icon=rust-idm
+          Type=Application
+          Categories=Network;FileTransfer;
+          Terminal=false
+          EOF
+          dpkg-deb --build "$PKG_DIR" "${{ matrix.artifact }}.deb"
+
+          # 3. Universal portable AppImage
+          APPDIR="RustIDM.AppDir"
+          mkdir -p "$APPDIR/usr/bin"
+          cp dist/rust-idm "$APPDIR/usr/bin/rust-idm"
+          cp browser-extension/icons/icon128.png "$APPDIR/rust-idm.png"
+          cp "$PKG_DIR/usr/share/applications/rust-idm.desktop" "$APPDIR/rust-idm.desktop"
+          sed -i 's|Exec=/usr/bin/rust-idm %U|Exec=rust-idm|' "$APPDIR/rust-idm.desktop"
+          cat > "$APPDIR/AppRun" <<'EOF'
+          #!/bin/sh
+          exec "$APPDIR/usr/bin/rust-idm" "$@"
+          EOF
+          chmod +x "$APPDIR/AppRun"
+          curl -fsSL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" "${{ matrix.artifact }}.AppImage" || echo "AppImage skipped"
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -131,14 +215,17 @@ jobs:
             dist/
             ${{ matrix.artifact }}.msi
             ${{ matrix.artifact }}.dmg
+            ${{ matrix.artifact }}.deb
+            ${{ matrix.artifact }}.tar.gz
+            ${{ matrix.artifact }}.AppImage
 
       - name: Zip release package (Windows)
         if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
         shell: pwsh
         run: Compress-Archive -Path dist\* -DestinationPath "${{ matrix.artifact }}.zip" -Force
 
-      - name: Zip release package (macOS)
-        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'macOS'
+      - name: Zip release package (macOS / Linux)
+        if: startsWith(github.ref, 'refs/tags/v') && (runner.os == 'macOS' || runner.os == 'Linux')
         run: cd dist && zip -r "../${{ matrix.artifact }}.zip" .
 
       - name: Upload to GitHub Release
@@ -151,4 +238,7 @@ jobs:
             ${{ matrix.artifact }}.zip
             ${{ matrix.artifact }}.msi
             ${{ matrix.artifact }}.dmg
+            ${{ matrix.artifact }}.deb
+            ${{ matrix.artifact }}.tar.gz
+            ${{ matrix.artifact }}.AppImage
             browser-extension-rustidm-pro-*.zip

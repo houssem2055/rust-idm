@@ -8,7 +8,7 @@ use rust_idm::server::{PendingDownload, LISTEN_PORT};
 use rust_idm::updater::{self, UpdateInfo, CURRENT_VERSION};
 use crate::TrayHandles;
 use eframe::egui;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -128,6 +128,11 @@ pub struct RustIdmApp {
     available_update: Arc<Mutex<Option<UpdateInfo>>>,
     update_status: Arc<Mutex<Option<String>>>,
     update_dismissed: bool,
+
+    // Cached per-format estimated video sizes (from yt-dlp -J)
+    format_sizes: Arc<Mutex<HashMap<MediaFormat, u64>>>,
+    format_sizes_url: String,
+    format_sizes_loading: Arc<AtomicBool>,
 }
 
 impl RustIdmApp {
@@ -196,6 +201,9 @@ impl RustIdmApp {
             available_update,
             update_status,
             update_dismissed: false,
+            format_sizes: Arc::new(Mutex::new(HashMap::new())),
+            format_sizes_url: String::new(),
+            format_sizes_loading: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -1292,17 +1300,42 @@ impl eframe::App for RustIdmApp {
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             ui.label("Format / Quality:");
+                            let sizes_snap = self
+                                .format_sizes
+                                .lock()
+                                .ok()
+                                .filter(|_| self.format_sizes_url == self.new_url.trim())
+                                .map(|g| g.clone())
+                                .unwrap_or_default();
                             egui::ComboBox::from_id_salt("new_media_format")
-                                .selected_text(self.new_media_format.label())
+                                .width(265.0)
+                                .selected_text(format_with_size(self.new_media_format, &sizes_snap))
                                 .show_ui(ui, |ui| {
                                     for &fmt in MediaFormat::ALL {
                                         ui.selectable_value(
                                             &mut self.new_media_format,
                                             fmt,
-                                            fmt.label(),
+                                            format_with_size(fmt, &sizes_snap),
                                         );
                                     }
                                 });
+                            let loading = self.format_sizes_loading.load(Ordering::Relaxed);
+                            if ui
+                                .add_enabled(
+                                    !loading,
+                                    egui::Button::new(if loading { "Loading..." } else { "Sizes" }),
+                                )
+                                .on_hover_text("Fetch estimated download sizes for each format")
+                                .clicked()
+                            {
+                                let u = self.new_url.trim().to_string();
+                                self.format_sizes_url = u.clone();
+                                spawn_fetch_sizes(
+                                    u,
+                                    self.format_sizes.clone(),
+                                    self.format_sizes_loading.clone(),
+                                );
+                            }
                         });
                     } else {
                         ui.add_space(6.0);
@@ -1409,17 +1442,45 @@ impl eframe::App for RustIdmApp {
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             ui.label("Format / Quality:");
+                            let sizes_snap = self
+                                .format_sizes
+                                .lock()
+                                .ok()
+                                .filter(|_| self.format_sizes_url == pending.url.trim())
+                                .map(|g| g.clone())
+                                .unwrap_or_default();
                             egui::ComboBox::from_id_salt("pending_media_format")
-                                .selected_text(self.pending_media_format.label())
+                                .width(265.0)
+                                .selected_text(format_with_size(
+                                    self.pending_media_format,
+                                    &sizes_snap,
+                                ))
                                 .show_ui(ui, |ui| {
                                     for &fmt in MediaFormat::ALL {
                                         ui.selectable_value(
                                             &mut self.pending_media_format,
                                             fmt,
-                                            fmt.label(),
+                                            format_with_size(fmt, &sizes_snap),
                                         );
                                     }
                                 });
+                            let loading = self.format_sizes_loading.load(Ordering::Relaxed);
+                            if ui
+                                .add_enabled(
+                                    !loading,
+                                    egui::Button::new(if loading { "Loading..." } else { "Sizes" }),
+                                )
+                                .on_hover_text("Fetch estimated download sizes for each format")
+                                .clicked()
+                            {
+                                let u = pending.url.trim().to_string();
+                                self.format_sizes_url = u.clone();
+                                spawn_fetch_sizes(
+                                    u,
+                                    self.format_sizes.clone(),
+                                    self.format_sizes_loading.clone(),
+                                );
+                            }
                         });
                     } else if !is_torr {
                         ui.add_space(6.0);
@@ -1689,6 +1750,32 @@ fn draw_brand_logo(ui: &mut egui::Ui, size: f32) {
         [egui::pos2(c.x - s * 0.24, c.y + s * 0.28), egui::pos2(c.x + s * 0.24, c.y + s * 0.28)],
         egui::Stroke::new(2.8_f32, STATUS_SUCCESS),
     );
+}
+
+fn format_with_size(fmt: MediaFormat, sizes: &HashMap<MediaFormat, u64>) -> String {
+    match sizes.get(&fmt) {
+        Some(&bytes) if bytes > 0 => format!("{}  —  {}", fmt.label(), format_bytes(bytes)),
+        _ => fmt.label().to_string(),
+    }
+}
+
+fn spawn_fetch_sizes(
+    url: String,
+    target: Arc<Mutex<HashMap<MediaFormat, u64>>>,
+    loading: Arc<AtomicBool>,
+) {
+    loading.store(true, Ordering::Relaxed);
+    if let Ok(mut g) = target.lock() {
+        g.clear();
+    }
+    std::thread::spawn(move || {
+        if let Ok(map) = rust_idm::resolvers::fetch_video_format_sizes(&url) {
+            if let Ok(mut g) = target.lock() {
+                *g = map;
+            }
+        }
+        loading.store(false, Ordering::Relaxed);
+    });
 }
 
 fn spawn_auto_install(asset_url: String, update_status: Arc<Mutex<Option<String>>>) {

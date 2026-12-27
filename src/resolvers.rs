@@ -1,5 +1,8 @@
+use crate::models::MediaFormat;
 use anyhow::{anyhow, Result};
 use reqwest::Client;
+use serde_json::Value;
+use std::collections::HashMap;
 use url::Url;
 
 /// Video, audio, and social platforms supported via `yt-dlp`.
@@ -232,6 +235,123 @@ async fn resolve_mediafire(client: &Client, page_url: &str) -> Result<String> {
     Err(anyhow!("Could not extract direct download link from MediaFire page"))
 }
 
+/// Runs `yt-dlp -J --no-playlist <url>` and computes estimated file sizes (in bytes)
+/// for each `MediaFormat` option based on the site's reported `filesize` / `filesize_approx`.
+pub fn fetch_video_format_sizes(url: &str) -> Result<HashMap<MediaFormat, u64>> {
+    let mut cmd = std::process::Command::new("yt-dlp");
+    cmd.args(["-J", "--no-playlist", "--no-warnings", url]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+
+    let out = cmd
+        .output()
+        .map_err(|e| anyhow!("yt-dlp not found or failed: {e}"))?;
+    if !out.status.success() {
+        return Err(anyhow!(
+            "yt-dlp failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+
+    let json: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| anyhow!("Invalid yt-dlp JSON: {e}"))?;
+
+    Ok(compute_format_sizes_from_json(&json))
+}
+
+pub fn compute_format_sizes_from_json(json: &Value) -> HashMap<MediaFormat, u64> {
+    let mut sizes = HashMap::new();
+    let Some(formats) = json.get("formats").and_then(|v| v.as_array()) else {
+        return sizes;
+    };
+
+    let format_size = |f: &Value| -> Option<u64> {
+        f.get("filesize")
+            .or_else(|| f.get("filesize_approx"))
+            .and_then(|v| v.as_u64())
+            .filter(|&s| s > 0)
+    };
+
+    let best_audio_bytes: u64 = formats
+        .iter()
+        .filter(|f| {
+            let vcodec = f.get("vcodec").and_then(|v| v.as_str()).unwrap_or("none");
+            let acodec = f.get("acodec").and_then(|v| v.as_str()).unwrap_or("none");
+            vcodec == "none" && acodec != "none"
+        })
+        .filter_map(format_size)
+        .max()
+        .unwrap_or(0);
+
+    let best_video_overall = formats
+        .iter()
+        .filter(|f| f.get("vcodec").and_then(|v| v.as_str()).unwrap_or("none") != "none")
+        .filter_map(format_size)
+        .max()
+        .unwrap_or(0);
+
+    if best_video_overall > 0 {
+        let total = best_video_overall + best_audio_bytes;
+        sizes.insert(MediaFormat::Best, total);
+        sizes.insert(MediaFormat::MkvBest, total);
+        sizes.insert(MediaFormat::WebmBest, total);
+    }
+
+    let height_map = [
+        (MediaFormat::Mp4_12k, 6480u64),
+        (MediaFormat::Mp4_8k, 4320),
+        (MediaFormat::Mp4_4k, 2160),
+        (MediaFormat::Mp4_2k, 1440),
+        (MediaFormat::Mp4_1080p, 1080),
+        (MediaFormat::Mp4_720p, 720),
+        (MediaFormat::Mp4_480p, 480),
+        (MediaFormat::Mp4_360p, 360),
+        (MediaFormat::Mp4_240p, 240),
+        (MediaFormat::Mp4_144p, 144),
+    ];
+
+    for (fmt, max_h) in height_map {
+        // Pick the largest stream whose height <= max_h
+        let best_vid = formats
+            .iter()
+            .filter(|f| {
+                let h = f.get("height").and_then(|v| v.as_u64()).unwrap_or(0);
+                let vcodec = f.get("vcodec").and_then(|v| v.as_str()).unwrap_or("none");
+                vcodec != "none" && h > 0 && h <= max_h
+            })
+            .filter_map(|f| {
+                let acodec = f.get("acodec").and_then(|v| v.as_str()).unwrap_or("none");
+                let sz = format_size(f)?;
+                let h = f.get("height").and_then(|v| v.as_u64()).unwrap_or(0);
+                let total = if acodec == "none" {
+                    sz + best_audio_bytes
+                } else {
+                    sz
+                };
+                Some((h, total))
+            })
+            .max_by_key(|(h, sz)| (*h, *sz));
+
+        if let Some((_, total)) = best_vid {
+            sizes.insert(fmt, total);
+        }
+    }
+
+    if best_audio_bytes > 0 {
+        sizes.insert(MediaFormat::Mp3Audio, best_audio_bytes);
+        sizes.insert(MediaFormat::M4aAudio, best_audio_bytes);
+        sizes.insert(MediaFormat::OpusAudio, best_audio_bytes);
+        // Lossless/uncompressed formats are larger than lossy streams (rough estimate)
+        sizes.insert(MediaFormat::FlacAudio, best_audio_bytes.saturating_mul(3));
+        sizes.insert(MediaFormat::WavAudio, best_audio_bytes.saturating_mul(6));
+    }
+
+    sizes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,5 +404,22 @@ mod tests {
         assert!(is_video_url("https://www.bilibili.com/video/BV1xx411c7mD"));
         assert!(!is_video_url("https://example.com/movie.mp4"));
         assert!(!is_video_url("https://notyoutube.com/watch?v=123"));
+    }
+
+    #[test]
+    fn test_compute_format_sizes_from_json() {
+        let sample = serde_json::json!({
+            "formats": [
+                { "height": 360, "vcodec": "avc1", "acodec": "mp4a", "filesize": 10_000_000 },
+                { "height": 720, "vcodec": "avc1", "acodec": "none", "filesize": 40_000_000 },
+                { "height": 1080, "vcodec": "avc1", "acodec": "none", "filesize": 90_000_000 },
+                { "vcodec": "none", "acodec": "opus", "filesize": 5_000_000 }
+            ]
+        });
+        let map = compute_format_sizes_from_json(&sample);
+        assert_eq!(map.get(&MediaFormat::Mp4_1080p), Some(&95_000_000));
+        assert_eq!(map.get(&MediaFormat::Mp4_720p), Some(&45_000_000));
+        assert_eq!(map.get(&MediaFormat::Mp4_360p), Some(&10_000_000));
+        assert_eq!(map.get(&MediaFormat::Mp3Audio), Some(&5_000_000));
     }
 }

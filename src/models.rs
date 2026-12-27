@@ -9,7 +9,7 @@ pub enum DownloadKind {
     Torrent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum MediaFormat {
     #[default]
     Best,

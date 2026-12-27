@@ -2294,4 +2294,15 @@ mod tests {
         assert!(!DownloadManager::is_ftp_url("https://example.com/file.iso"));
         assert!(!DownloadManager::is_ftp_url("magnet:?xt=urn:btih:abc"));
     }
+
+    #[test]
+    fn test_import_downloads_json_invalid_and_empty() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mgr = DownloadManager::new(rt.handle().clone());
+        assert_eq!(mgr.import_downloads_json("not valid json".into()), 0);
+        assert_eq!(mgr.import_downloads_json("[]".into()), 0);
+    }
 }

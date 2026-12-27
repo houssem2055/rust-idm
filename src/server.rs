@@ -394,3 +394,26 @@ fn typed_http_response(status: u16, reason: &str, content_type: &str, body: &str
         body.len()
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_http_response_headers() {
+        let resp = http_response(200, "OK", "{\"ok\":true}");
+        assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(resp.contains("Content-Type: application/json\r\n"));
+        assert!(resp.contains("Access-Control-Allow-Private-Network: true\r\n"));
+        assert!(resp.contains("Access-Control-Allow-Origin: *\r\n"));
+        assert!(resp.contains("Content-Length: 11\r\n"));
+        assert!(resp.ends_with("\r\n\r\n{\"ok\":true}"));
+    }
+
+    #[test]
+    fn test_mobile_remote_url_format() {
+        let url = mobile_remote_url();
+        assert!(url.starts_with("http://"));
+        assert!(url.ends_with(&format!(":{LISTEN_PORT}")));
+    }
+}

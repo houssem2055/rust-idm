@@ -10,7 +10,7 @@
 
 | Test Suite | Command | Result | Errors |
 | :--- | :--- | :---: | :---: |
-| **Library Unit Tests (`src/lib.rs`)** | `cargo test --all-targets` | **22 / 22 PASS** (`0.00s`) | None |
+| **Library Unit Tests (`src/lib.rs`)** | `cargo test --all-targets` | **25 / 25 PASS** (`0.00s`) | None |
 | **Integration Test (`tests/integration_tests.rs`)** | `test_multi_segment_http_download_end_to_end` | **1 / 1 PASS** (`0.66s`) | None |
 | **Binary Builds** (`rust-idm`, `rust-idm-cli`, `rust-idm-mcp`) | `cargo test --all-targets` | **PASS** (0 warnings) | None |
 | **Browser Extension JS (`background.js`)** | `node --check browser-extension/background.js` | **OK** | None |

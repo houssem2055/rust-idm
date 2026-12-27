@@ -184,6 +184,9 @@ pub struct RustIdmApp {
     format_sizes: Arc<Mutex<HashMap<MediaFormat, u64>>>,
     format_sizes_url: String,
     format_sizes_loading: Arc<AtomicBool>,
+
+    // File verification (SHA-256 / Defender scan) result
+    verify_result: Arc<Mutex<Option<(String, String)>>>,
 }
 
 impl RustIdmApp {
@@ -259,6 +262,7 @@ impl RustIdmApp {
             format_sizes: Arc::new(Mutex::new(HashMap::new())),
             format_sizes_url: String::new(),
             format_sizes_loading: Arc::new(AtomicBool::new(false)),
+            verify_result: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -798,6 +802,19 @@ impl eframe::App for RustIdmApp {
                             self.confirm_before_download
                                 .store(confirm_on, Ordering::Relaxed);
                         }
+                        let mut auto_cat = self
+                            .manager
+                            .auto_categorize
+                            .load(Ordering::Relaxed);
+                        if ui
+                            .checkbox(&mut auto_cat, "Auto-Sort Folders")
+                            .on_hover_text("Automatically save into Videos/, Music/, Programs/, Compressed/, Documents/")
+                            .changed()
+                        {
+                            self.manager
+                                .auto_categorize
+                                .store(auto_cat, Ordering::Relaxed);
+                        }
                         let mut shutdown_on = self
                             .manager
                             .shutdown_when_done
@@ -954,6 +971,15 @@ impl eframe::App for RustIdmApp {
                             .strong()
                             .color(ACCENT_CYAN),
                     );
+                    let total_dl_bytes: u64 = items_snapshot
+                        .iter()
+                        .map(|i| i.downloaded_bytes())
+                        .sum();
+                    ui.label(
+                        egui::RichText::new(format!("Total Data: {}", format_bytes(total_dl_bytes)))
+                            .size(11.0)
+                            .color(TEXT_SECONDARY),
+                    );
                     ui.label(
                         egui::RichText::new(format!("Active Tasks: {dl_cnt}"))
                             .size(11.0)
@@ -1005,10 +1031,59 @@ impl eframe::App for RustIdmApp {
                                     if ui.button("Open File").clicked() {
                                         open_file(&sel.final_path());
                                     }
+                                    if ui
+                                        .button("🛡 Scan")
+                                        .on_hover_text("Scan file with Windows Defender")
+                                        .clicked()
+                                    {
+                                        let p = sel.final_path();
+                                        let id_c = sel.id.clone();
+                                        let res_arc = self.verify_result.clone();
+                                        if let Ok(mut g) = res_arc.lock() {
+                                            *g = Some((id_c.clone(), "Scanning...".to_string()));
+                                        }
+                                        std::thread::spawn(move || {
+                                            let msg = match rust_idm::verify::scan_with_defender(&p) {
+                                                Ok(ok) => ok,
+                                                Err(e) => e,
+                                            };
+                                            if let Ok(mut g) = res_arc.lock() {
+                                                *g = Some((id_c, msg));
+                                            }
+                                        });
+                                    }
+                                    if ui
+                                        .button("SHA-256")
+                                        .on_hover_text("Compute SHA-256 checksum to verify file integrity")
+                                        .clicked()
+                                    {
+                                        let p = sel.final_path();
+                                        let id_c = sel.id.clone();
+                                        let res_arc = self.verify_result.clone();
+                                        if let Ok(mut g) = res_arc.lock() {
+                                            *g = Some((id_c.clone(), "Hashing SHA-256...".to_string()));
+                                        }
+                                        std::thread::spawn(move || {
+                                            let msg = match rust_idm::verify::compute_sha256(&p) {
+                                                Ok(h) => format!("SHA-256: {h}"),
+                                                Err(e) => format!("Hash error: {e}"),
+                                            };
+                                            if let Ok(mut g) = res_arc.lock() {
+                                                *g = Some((id_c, msg));
+                                            }
+                                        });
+                                    }
                                 },
                             );
                         }
                     });
+                    if let Ok(g) = self.verify_result.lock() {
+                        if let Some((vid, msg)) = g.as_ref() {
+                            if vid == &sel.id {
+                                ui.label(egui::RichText::new(msg).size(11.0).color(STATUS_SUCCESS));
+                            }
+                        }
+                    }
                     ui.label(egui::RichText::new(&sel.url).size(11.0).color(TEXT_SECONDARY));
                     if let DownloadStatus::Error(err) = &sel.status {
                         ui.label(egui::RichText::new(format!("Error: {err}")).size(12.0).color(STATUS_ERROR));

@@ -1,3 +1,4 @@
+pub mod categories;
 pub mod engine;
 pub mod i18n;
 pub mod icon;
@@ -7,3 +8,4 @@ pub mod notify;
 pub mod resolvers;
 pub mod server;
 pub mod updater;
+pub mod verify;

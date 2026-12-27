@@ -91,6 +91,7 @@ pub struct DownloadManager {
     pub speed_limit_kbps: Arc<AtomicU64>,
     pub notifications_enabled: Arc<AtomicBool>,
     pub shutdown_when_done: Arc<AtomicBool>,
+    pub auto_categorize: Arc<AtomicBool>,
     pub max_concurrent: Arc<AtomicUsize>,
     rate_limiter: Arc<RateLimiter>,
 }
@@ -142,6 +143,7 @@ impl DownloadManager {
             speed_limit_kbps,
             notifications_enabled: Arc::new(AtomicBool::new(true)),
             shutdown_when_done: Arc::new(AtomicBool::new(false)),
+            auto_categorize: Arc::new(AtomicBool::new(false)),
             max_concurrent: Arc::new(AtomicUsize::new(0)),
             rate_limiter,
         }
@@ -610,7 +612,13 @@ impl DownloadManager {
         let raw_name = custom_filename
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(probe.filename);
-        let filename = ensure_unique_filename(&save_dir, &sanitize_filename(&raw_name));
+        let clean_name = sanitize_filename(&raw_name);
+        let save_dir = if self.auto_categorize.load(Ordering::Relaxed) {
+            crate::categories::categorized_dir(&save_dir, &clean_name)
+        } else {
+            save_dir
+        };
+        let filename = ensure_unique_filename(&save_dir, &clean_name);
 
         let segments = build_segments(probe.total_size, probe.supports_ranges, num_threads);
         let actual_threads = segments.len().max(1);

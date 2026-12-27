@@ -229,6 +229,7 @@ pub struct RustIdmApp {
     // Batch URL modal & Refresh expired link modal
     show_batch_modal: bool,
     show_qr_modal: bool,
+    torrent_files_modal: Option<(String, Vec<rust_idm::engine::TorrentFileEntry>)>,
     batch_urls_text: String,
     refresh_link_id: Option<String>,
     refresh_link_url: String,
@@ -318,6 +319,7 @@ impl RustIdmApp {
             show_speed_graph: false,
             show_batch_modal: false,
             show_qr_modal: false,
+            torrent_files_modal: None,
             batch_urls_text: String::new(),
             refresh_link_id: None,
             refresh_link_url: String::new(),
@@ -1501,6 +1503,21 @@ impl eframe::App for RustIdmApp {
                                     .size(11.5)
                                     .color(TEXT_SECONDARY),
                             );
+                            if ui
+                                .button("📂 Files")
+                                .on_hover_text("Select which files inside this torrent to download")
+                                .clicked()
+                            {
+                                let tid = sel.id.clone();
+                                match self.manager.list_torrent_files_sync(&tid) {
+                                    Ok(files) => {
+                                        self.torrent_files_modal = Some((tid, files));
+                                    }
+                                    Err(e) => {
+                                        self.protocol_status = Some(format!("✗ {e}"));
+                                    }
+                                }
+                            }
                         });
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
@@ -2278,6 +2295,87 @@ impl eframe::App for RustIdmApp {
                         }
                     });
                 });
+        }
+
+        // Selective Torrent File Picker Modal
+        let mut close_torrent_files = false;
+        let mut apply_torrent_files: Option<(String, Vec<usize>)> = None;
+        if let Some((tid, files)) = &mut self.torrent_files_modal {
+            egui::Window::new("Select Torrent Files")
+                .collapsible(false)
+                .resizable(true)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_width(500.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Select All").clicked() {
+                            for f in files.iter_mut() {
+                                f.selected = true;
+                            }
+                        }
+                        if ui.button("Select None").clicked() {
+                            for f in files.iter_mut() {
+                                f.selected = false;
+                            }
+                        }
+                        let total_sel: u64 = files
+                            .iter()
+                            .filter(|f| f.selected)
+                            .map(|f| f.size)
+                            .sum();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Selected: {}",
+                                format_bytes(total_sel)
+                            ))
+                            .small()
+                            .color(TEXT_SECONDARY),
+                        );
+                    });
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .max_height(280.0)
+                        .show(ui, |ui| {
+                            for f in files.iter_mut() {
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut f.selected, &f.name);
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                egui::RichText::new(format_bytes(f.size))
+                                                    .small()
+                                                    .color(TEXT_SECONDARY),
+                                            );
+                                        },
+                                    );
+                                });
+                            }
+                        });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Apply Selection").clicked() {
+                            let idxs: Vec<usize> = files
+                                .iter()
+                                .filter(|f| f.selected)
+                                .map(|f| f.index)
+                                .collect();
+                            apply_torrent_files = Some((tid.clone(), idxs));
+                            close_torrent_files = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close_torrent_files = true;
+                        }
+                    });
+                });
+        }
+        if let Some((tid, idxs)) = apply_torrent_files {
+            let count = idxs.len();
+            self.manager.set_torrent_selected_files(tid, idxs);
+            self.protocol_status = Some(format!("✓ Torrent files updated ({count} selected)"));
+        }
+        if close_torrent_files {
+            self.torrent_files_modal = None;
         }
 
         // Refresh Expired Link Modal

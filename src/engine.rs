@@ -79,6 +79,14 @@ impl RateLimiter {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct TorrentFileEntry {
+    pub index: usize,
+    pub name: String,
+    pub size: u64,
+    pub selected: bool,
+}
+
 #[derive(Clone)]
 pub struct DownloadManager {
     pub items: Arc<RwLock<Vec<DownloadItem>>>,
@@ -508,6 +516,63 @@ impl DownloadManager {
         self.save_state().await;
         self.spawn_torrent_monitor(id, handle);
         Ok(())
+    }
+
+    /// Lists individual files inside an active torrent (for selective file picking).
+    pub async fn list_torrent_files(&self, id: &str) -> Result<Vec<TorrentFileEntry>> {
+        let handle = {
+            let guard = self.torrent_handles.lock().await;
+            guard
+                .get(id)
+                .cloned()
+                .ok_or_else(|| anyhow!("Torrent handle not active yet"))?
+        };
+        let selected_set: Option<std::collections::HashSet<usize>> =
+            handle.only_files().map(|v| v.into_iter().collect());
+        let entries = handle.with_metadata(|meta| {
+            meta.file_infos
+                .iter()
+                .enumerate()
+                .map(|(idx, fi)| TorrentFileEntry {
+                    index: idx,
+                    name: fi.relative_filename.to_string_lossy().to_string(),
+                    size: fi.len,
+                    selected: selected_set
+                        .as_ref()
+                        .map(|s| s.contains(&idx))
+                        .unwrap_or(true),
+                })
+                .collect::<Vec<_>>()
+        })?;
+        Ok(entries)
+    }
+
+    /// Synchronous helper for UI dialogs to list torrent files using the manager's runtime.
+    pub fn list_torrent_files_sync(&self, id: &str) -> Result<Vec<TorrentFileEntry>> {
+        let mgr = self.clone();
+        let tid = id.to_string();
+        std::thread::spawn(move || mgr.runtime.block_on(mgr.list_torrent_files(&tid)))
+            .join()
+            .map_err(|_| anyhow!("Failed to query torrent files"))?
+    }
+
+    /// Updates which file indices should be downloaded for an active torrent.
+    pub fn set_torrent_selected_files(&self, id: String, indices: Vec<usize>) {
+        let mgr = self.clone();
+        self.runtime.spawn(async move {
+            let session = {
+                let g = mgr.torrent_session.lock().await;
+                g.clone()
+            };
+            let handle = {
+                let g = mgr.torrent_handles.lock().await;
+                g.get(&id).cloned()
+            };
+            if let (Some(sess), Some(h)) = (session, handle) {
+                let set: std::collections::HashSet<usize> = indices.into_iter().collect();
+                let _ = sess.update_only_files(&h, &set).await;
+            }
+        });
     }
 
     fn spawn_torrent_monitor(&self, id: String, handle: Arc<ManagedTorrent>) {

@@ -244,11 +244,100 @@ async fn resolve_mediafire(client: &Client, page_url: &str) -> Result<String> {
     Err(anyhow!("Could not extract direct download link from MediaFire page"))
 }
 
+/// Locates an external CLI tool (`yt-dlp`, `ffmpeg`, `deno`, `curl`) even when it is
+/// installed via WinGet/Scoop and not yet in the inherited `PATH`.
+pub fn find_tool_path(name: &str) -> std::path::PathBuf {
+    let exe_name = if cfg!(windows) && !name.ends_with(".exe") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+
+    // 1. Check alongside the current RustIDM binary
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(dir) = cur.parent() {
+            let p = dir.join(&exe_name);
+            if p.exists() {
+                return p;
+            }
+        }
+    }
+
+    // 2. Check PATH explicitly
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let p = dir.join(&exe_name);
+            if p.exists() {
+                return p;
+            }
+        }
+    }
+
+    // 3. On Windows, search WinGet Links & Packages directories
+    #[cfg(windows)]
+    {
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            let winget = std::path::PathBuf::from(local_app_data).join("Microsoft").join("WinGet");
+            let link = winget.join("Links").join(&exe_name);
+            if link.exists() {
+                return link;
+            }
+            let pkgs = winget.join("Packages");
+            if let Ok(entries) = std::fs::read_dir(&pkgs) {
+                let target_lower = exe_name.to_ascii_lowercase();
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if let Some(found) = find_file_recursive(&path, &target_lower, 4) {
+                        return found;
+                    }
+                }
+            }
+        }
+    }
+
+    std::path::PathBuf::from(&exe_name)
+}
+
+#[cfg(windows)]
+fn find_file_recursive(
+    dir: &std::path::Path,
+    target_lower: &str,
+    depth: usize,
+) -> Option<std::path::PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.eq_ignore_ascii_case(target_lower))
+                .unwrap_or(false)
+            {
+                return Some(p);
+            }
+        } else if p.is_dir() {
+            if let Some(found) = find_file_recursive(&p, target_lower, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 /// Runs `yt-dlp -J --no-playlist <url>` and computes estimated file sizes (in bytes)
 /// for each `MediaFormat` option based on the site's reported `filesize` / `filesize_approx`.
 pub fn fetch_video_format_sizes(url: &str) -> Result<HashMap<MediaFormat, u64>> {
-    let mut cmd = std::process::Command::new("yt-dlp");
-    cmd.args(["-J", "--no-playlist", "--no-warnings", url]);
+    let ytdlp = find_tool_path("yt-dlp");
+    let mut cmd = std::process::Command::new(&ytdlp);
+    cmd.args(["-J", "--no-playlist", "--no-warnings"]);
+    let deno = find_tool_path("deno");
+    if deno.exists() {
+        cmd.args(["--js-runtimes", &format!("deno:{}", deno.to_string_lossy())]);
+    }
+    cmd.arg(url);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

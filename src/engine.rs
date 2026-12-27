@@ -1018,9 +1018,23 @@ impl DownloadManager {
             use std::process::Stdio;
 
             for tool in &candidates_owned {
-                let mut cmd = std::process::Command::new(tool);
+                let tool_path = resolvers::find_tool_path(tool);
+                let mut cmd = std::process::Command::new(&tool_path);
                 if tool == "yt-dlp" {
                     cmd.args(["--newline", "--progress", "--no-color"]);
+                    let ffmpeg_path = resolvers::find_tool_path("ffmpeg");
+                    if ffmpeg_path.exists() {
+                        if let Some(ff_dir) = ffmpeg_path.parent() {
+                            cmd.args(["--ffmpeg-location", &ff_dir.to_string_lossy()]);
+                        }
+                    }
+                    let deno_path = resolvers::find_tool_path("deno");
+                    if deno_path.exists() {
+                        cmd.args([
+                            "--js-runtimes",
+                            &format!("deno:{}", deno_path.to_string_lossy()),
+                        ]);
+                    }
                     if mgr_c.auto_subtitles.load(Ordering::Relaxed) {
                         cmd.args([
                             "--write-subs",

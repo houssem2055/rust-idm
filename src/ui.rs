@@ -2833,7 +2833,8 @@ impl eframe::App for RustIdmApp {
         if self.show_status_modal {
             if self.status_cache.is_none() {
                 let has_tool = |name: &str| -> bool {
-                    let mut cmd = std::process::Command::new(name);
+                    let tool_path = rust_idm::resolvers::find_tool_path(name);
+                    let mut cmd = std::process::Command::new(&tool_path);
                     cmd.arg("--version")
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::null());

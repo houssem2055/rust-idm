@@ -2,10 +2,11 @@
 
 [![Build & Test](https://github.com/houssem2055/rust-idm/actions/workflows/ci.yml/badge.svg)](https://github.com/houssem2055/rust-idm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](https://github.com/houssem2055/rust-idm/releases)
+[![Platform: Windows x64 / ARM64](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20ARM64-0078D6.svg)](https://github.com/houssem2055/rust-idm/releases)
+[![macOS Build](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-111827.svg)](https://github.com/houssem2055/rust-idm/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 
-A high-speed, lightweight, **IDM-style multi-threaded download manager** written in **Rust** with a modern Figma-designed desktop UI, background System Tray daemon, browser auto-capture extension, CLI tool, and MCP server.
+A high-speed, lightweight, **IDM-style multi-threaded download manager** written in **Rust** with a modern Figma-designed desktop UI, **BitTorrent support**, **Mobile PWA remote control**, background System Tray daemon, browser auto-capture extension (`v1.1.2`), CLI tool, and MCP server.
 
 ---
 
@@ -16,13 +17,20 @@ A high-speed, lightweight, **IDM-style multi-threaded download manager** written
   - Real-time per-segment progress visualization, smoothed download speed, and ETA.
   - Persistent **Pause / Resume** across app restarts (`downloads_state.json` + `.rustidm.part`).
   - Global bandwidth speed limiter (`Unlimited`, `512 KB/s`, `1 MB/s`, `5 MB/s`, `10 MB/s`).
+  - **Multi-select bulk actions** for managing multiple downloads at once.
+  - **Download confirmation dialog** and **desktop notifications** (`src/notify.rs`).
+- **BitTorrent Support (`librqbit`)**
+  - Integrated torrent downloading directly inside RustIDM Pro alongside HTTP/HTTPS downloads.
+- **Mobile PWA Remote Control (`src/mobile_ui.rs`)**
+  - Built-in responsive Progressive Web App served from the local daemon for monitoring and controlling downloads from your phone on the local network.
 - **Automatic Download Interception**
   - **Local Capture Server (`127.0.0.1:45678`)** built into the app.
-  - **Browser Extension (`browser-extension/`)** for Chrome, Edge, Brave, and Opera that intercepts browser downloads (`chrome.downloads.onCreated`) and routes them to RustIDM Pro.
+  - **Browser Extension v1.1.2 (`browser-extension/`)** for Chrome, Edge, Brave, and Opera that intercepts browser downloads (`chrome.downloads.onCreated`) and routes them to RustIDM Pro.
   - **Clipboard Monitor** for detecting copied direct download links.
   - **`rustidm://` Windows Protocol** handler for launching downloads from anywhere.
 - **Background Daemon & Low Resource Usage**
   - Runs silently in the **Windows System Tray** (`--background` flag) and supports **Run on Windows Startup**.
+  - **Single-instance guard** prevents duplicate app windows.
   - Zero-idle-repaint architecture when minimized to tray.
 - **CLI & MCP Server Included**
   - `rust-idm-cli` for terminal automation.
@@ -114,8 +122,10 @@ rust-idm/
 │   ├── engine.rs        # Multi-segment async download engine & rate limiter
 │   ├── icon.rs          # Programmatic brand icon generator
 │   ├── lib.rs           # Shared library exports
-│   ├── main.rs          # Desktop GUI entry point & System Tray handler
+│   ├── main.rs          # Desktop GUI entry point, single-instance guard & System Tray handler
+│   ├── mobile_ui.rs     # Mobile PWA remote control interface
 │   ├── models.rs        # DownloadItem, SegmentState & formatting helpers
+│   ├── notify.rs        # Desktop notification helpers
 │   ├── server.rs        # Local HTTP auto-capture & daemon control API
 │   └── ui.rs            # Figma-designed egui desktop interface
 ├── build.rs             # Generates icon.ico and embeds Windows EXE resources

@@ -1,4 +1,5 @@
 use rust_idm::engine::DownloadManager;
+use rust_idm::i18n::{tr, Lang};
 use rust_idm::models::{
     format_bytes, format_eta, format_speed, is_torrent_source, DownloadItem, DownloadStatus,
 };
@@ -99,6 +100,8 @@ pub struct RustIdmApp {
     clipboard_banner_url: Option<String>,
     protocol_status: Option<String>,
     cached_mobile_url: String,
+    lang: Lang,
+    fonts_loaded: bool,
 
     // Add URL modal state
     show_add_modal: bool,
@@ -157,6 +160,8 @@ impl RustIdmApp {
             clipboard_banner_url: None,
             protocol_status: None,
             cached_mobile_url: rust_idm::server::mobile_remote_url(),
+            lang: load_saved_lang(),
+            fonts_loaded: false,
             show_add_modal: false,
             new_url: String::new(),
             new_filename: String::new(),
@@ -245,6 +250,13 @@ impl eframe::App for RustIdmApp {
 
         self.poll_clipboard();
 
+        // Lazily load system Unicode font fallback (Arabic/Cyrillic/CJK) only when non-English is selected
+        if !self.fonts_loaded && matches!(self.lang, Lang::Ar | Lang::Ru | Lang::Zh) {
+            install_unicode_fallback_font(ctx);
+            self.fonts_loaded = true;
+        }
+        let lang = self.lang;
+
         // Pull next incoming download awaiting user approval
         if self.pending_modal.is_none() {
             if let Ok(mut q) = self.pending_queue.lock() {
@@ -303,7 +315,7 @@ impl eframe::App for RustIdmApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let add_btn = egui::Button::new(
-                        egui::RichText::new("+ Add URL")
+                        egui::RichText::new(tr(lang, "add_url"))
                             .strong()
                             .color(egui::Color32::WHITE),
                     )
@@ -317,7 +329,7 @@ impl eframe::App for RustIdmApp {
                     ui.add_space(4.0);
 
                     let torrent_btn = egui::Button::new(
-                        egui::RichText::new("+ Torrent")
+                        egui::RichText::new(tr(lang, "add_torrent"))
                             .strong()
                             .color(egui::Color32::WHITE),
                     )
@@ -356,9 +368,9 @@ impl eframe::App for RustIdmApp {
                         && filtered_ids.iter().all(|id| self.selected_ids.contains(id));
 
                     let select_all_label = if all_filtered_selected {
-                        "☐ None"
+                        format!("☐ {}", tr(lang, "select_none"))
                     } else {
-                        "☑ All"
+                        format!("☑ {}", tr(lang, "select_all"))
                     };
                     if ui
                         .add_enabled(
@@ -383,9 +395,9 @@ impl eframe::App for RustIdmApp {
                     }
 
                     let resume_label = if multi_count > 1 {
-                        format!("▶ Resume ({multi_count})")
+                        format!("▶ {} ({multi_count})", tr(lang, "resume"))
                     } else {
-                        "▶ Resume".to_string()
+                        format!("▶ {}", tr(lang, "resume"))
                     };
                     if ui
                         .add_enabled(
@@ -412,9 +424,9 @@ impl eframe::App for RustIdmApp {
                     }
 
                     let pause_label = if multi_count > 1 {
-                        format!("⏸ Pause ({multi_count})")
+                        format!("⏸ {} ({multi_count})", tr(lang, "pause"))
                     } else {
-                        "⏸ Pause".to_string()
+                        format!("⏸ {}", tr(lang, "pause"))
                     };
                     if ui
                         .add_enabled(
@@ -434,9 +446,9 @@ impl eframe::App for RustIdmApp {
                     }
 
                     let delete_label = if multi_count > 1 {
-                        format!("🗑 Delete ({multi_count})")
+                        format!("🗑 {} ({multi_count})", tr(lang, "delete"))
                     } else {
-                        "🗑 Delete".to_string()
+                        format!("🗑 {}", tr(lang, "delete"))
                     };
                     if ui
                         .add_enabled(
@@ -459,7 +471,8 @@ impl eframe::App for RustIdmApp {
                     if ui
                         .add_enabled(
                             selected_item.is_some(),
-                            egui::Button::new("📂 Folder").min_size([80.0, 32.0].into()),
+                            egui::Button::new(format!("📂 {}", tr(lang, "folder")))
+                                .min_size([80.0, 32.0].into()),
                         )
                         .clicked()
                     {
@@ -490,6 +503,24 @@ impl eframe::App for RustIdmApp {
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        egui::ComboBox::from_id_salt("lang_selector")
+                            .width(96.0)
+                            .selected_text(format!("🌐 {}", self.lang.code().to_uppercase()))
+                            .show_ui(ui, |ui| {
+                                for &l in Lang::ALL {
+                                    if ui.selectable_label(self.lang == l, l.label()).clicked() {
+                                        self.lang = l;
+                                        save_lang(l);
+                                        if !self.fonts_loaded
+                                            && matches!(l, Lang::Ar | Lang::Ru | Lang::Zh)
+                                        {
+                                            install_unicode_fallback_font(ctx);
+                                            self.fonts_loaded = true;
+                                        }
+                                    }
+                                }
+                            });
+                        ui.add_space(6.0);
                         let current_limit = self.manager.speed_limit_kbps.load(Ordering::Relaxed);
                         let label = match current_limit {
                             0 => "Speed: Unlimited".to_string(),
@@ -571,12 +602,12 @@ impl eframe::App for RustIdmApp {
                     .count();
 
                 let cats = [
-                    (CategoryFilter::All, format!("All Downloads ({total_cnt})")),
-                    (CategoryFilter::Downloading, format!("Active ({dl_cnt})")),
-                    (CategoryFilter::Torrents, format!("Torrents ({torrent_cnt})")),
-                    (CategoryFilter::Paused, format!("Paused ({paused_cnt})")),
-                    (CategoryFilter::Completed, format!("Completed ({done_cnt})")),
-                    (CategoryFilter::Errors, format!("Errors ({err_cnt})")),
+                    (CategoryFilter::All, format!("{} ({total_cnt})", tr(lang, "cat_all"))),
+                    (CategoryFilter::Downloading, format!("{} ({dl_cnt})", tr(lang, "cat_active"))),
+                    (CategoryFilter::Torrents, format!("{} ({torrent_cnt})", tr(lang, "cat_torrents"))),
+                    (CategoryFilter::Paused, format!("{} ({paused_cnt})", tr(lang, "cat_paused"))),
+                    (CategoryFilter::Completed, format!("{} ({done_cnt})", tr(lang, "cat_completed"))),
+                    (CategoryFilter::Errors, format!("{} ({err_cnt})", tr(lang, "cat_errors"))),
                 ];
 
                 for (cat, label) in cats {
@@ -604,7 +635,7 @@ impl eframe::App for RustIdmApp {
                     .inner_margin(egui::Margin::same(10.0))
                     .show(ui, |ui| {
                         ui.label(
-                            egui::RichText::new("Background & Startup")
+                            egui::RichText::new(tr(lang, "bg_startup"))
                                 .size(12.0)
                                 .strong()
                                 .color(TEXT_PRIMARY),
@@ -635,14 +666,14 @@ impl eframe::App for RustIdmApp {
                                 }
                             }
                         }
-                        ui.checkbox(&mut self.minimize_to_tray, "Keep in Tray on Close");
-                        ui.checkbox(&mut self.clipboard_monitor, "Clipboard Monitor");
+                        ui.checkbox(&mut self.minimize_to_tray, tr(lang, "keep_tray"));
+                        ui.checkbox(&mut self.clipboard_monitor, tr(lang, "clipboard_mon"));
                         let mut notif_on = self
                             .manager
                             .notifications_enabled
                             .load(Ordering::Relaxed);
                         if ui
-                            .checkbox(&mut notif_on, "Desktop Notifications")
+                            .checkbox(&mut notif_on, tr(lang, "notifications"))
                             .changed()
                         {
                             self.manager
@@ -652,7 +683,7 @@ impl eframe::App for RustIdmApp {
                         let mut confirm_on =
                             self.confirm_before_download.load(Ordering::Relaxed);
                         if ui
-                            .checkbox(&mut confirm_on, "Confirm Before Download")
+                            .checkbox(&mut confirm_on, tr(lang, "confirm_dl"))
                             .changed()
                         {
                             self.confirm_before_download
@@ -710,7 +741,7 @@ impl eframe::App for RustIdmApp {
                         .add_sized(
                             [ui.available_width(), 26.0],
                             egui::Button::new(
-                                egui::RichText::new("⏻ Quit Completely")
+                                egui::RichText::new(format!("⏻ {}", tr(lang, "quit_all")))
                                     .size(11.5)
                                     .color(STATUS_ERROR),
                             ),
@@ -927,7 +958,7 @@ impl eframe::App for RustIdmApp {
                             ui.label(egui::RichText::new("🔍").color(TEXT_SECONDARY));
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.search_query)
-                                    .hint_text("Filter downloads by filename or URL...")
+                                    .hint_text(tr(lang, "search_hint"))
                                     .frame(false)
                                     .desired_width(ui.available_width() - 28.0),
                             );
@@ -942,10 +973,8 @@ impl eframe::App for RustIdmApp {
                 if filtered.is_empty() {
                     ui.centered_and_justified(|ui| {
                         ui.label(
-                            egui::RichText::new(
-                                "No downloads yet. Click '+ Add URL' or download from your browser.",
-                            )
-                            .color(TEXT_SECONDARY),
+                            egui::RichText::new(tr(lang, "empty_list"))
+                                .color(TEXT_SECONDARY),
                         );
                     });
                 } else {
@@ -1520,6 +1549,78 @@ fn draw_brand_logo(ui: &mut egui::Ui, size: f32) {
         [egui::pos2(c.x - s * 0.24, c.y + s * 0.28), egui::pos2(c.x + s * 0.24, c.y + s * 0.28)],
         egui::Stroke::new(2.8_f32, STATUS_SUCCESS),
     );
+}
+
+fn lang_state_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("rust-idm")
+        .join("lang.txt")
+}
+
+fn load_saved_lang() -> Lang {
+    let code = std::fs::read_to_string(lang_state_path()).unwrap_or_default();
+    let c = code.trim().to_lowercase();
+    Lang::ALL
+        .iter()
+        .copied()
+        .find(|l| l.code() == c)
+        .unwrap_or(Lang::En)
+}
+
+fn save_lang(lang: Lang) {
+    let p = lang_state_path();
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(p, lang.code());
+}
+
+fn install_unicode_fallback_font(ctx: &egui::Context) {
+    let candidates: &[&str] = if cfg!(windows) {
+        &[
+            r"C:\Windows\Fonts\segoeui.ttf",
+            r"C:\Windows\Fonts\tahoma.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
+            r"C:\Windows\Fonts\msyh.ttc",
+        ]
+    } else if cfg!(target_os = "macos") {
+        &[
+            "/System/Library/Fonts/SFNS.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        ]
+    } else {
+        &[
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        ]
+    };
+
+    let mut fonts = egui::FontDefinitions::default();
+    let mut added = Vec::new();
+    for (idx, path) in candidates.iter().enumerate() {
+        if let Ok(bytes) = std::fs::read(path) {
+            let name = format!("sys_unicode_{idx}");
+            fonts
+                .font_data
+                .insert(name.clone(), egui::FontData::from_owned(bytes));
+            added.push(name);
+        }
+    }
+    if !added.is_empty() {
+        if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            for name in &added {
+                fam.push(name.clone());
+            }
+        }
+        if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+            for name in &added {
+                fam.push(name.clone());
+            }
+        }
+        ctx.set_fonts(fonts);
+    }
 }
 
 fn trim_working_set() {

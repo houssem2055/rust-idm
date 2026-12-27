@@ -301,7 +301,20 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
         <small>Mobile Remote</small>
       </div>
     </div>
-    <div id="connPill" class="pill online">● Connected</div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <select id="langSel" aria-label="Language" style="width:auto;padding:5px 8px;border-radius:999px;font-size:12px;background:var(--surface);color:var(--text);border:1px solid var(--border);">
+        <option value="en">EN</option>
+        <option value="ar">AR</option>
+        <option value="fr">FR</option>
+        <option value="es">ES</option>
+        <option value="de">DE</option>
+        <option value="pt">PT</option>
+        <option value="tr">TR</option>
+        <option value="ru">RU</option>
+        <option value="zh">ZH</option>
+      </select>
+      <div id="connPill" class="pill online">● Connected</div>
+    </div>
   </header>
 
   <section class="summary">
@@ -356,6 +369,40 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
+
+    const I18N = {
+      en: { all:"All", active:"Active", torrent:"Torrents", paused:"Paused", done:"Completed", error:"Errors", add:"Add Download or Torrent", start:"Start Download", cancel:"Cancel", online:"● Connected", offline:"○ Offline" },
+      ar: { all:"الكل", active:"النشطة", torrent:"التورنت", paused:"متوقفة", done:"مكتملة", error:"أخطاء", add:"إضافة تحميل أو تورنت", start:"بدء التحميل", cancel:"إلغاء", online:"● متصل", offline:"○ غير متصل" },
+      fr: { all:"Tous", active:"Actifs", torrent:"Torrents", paused:"En pause", done:"Terminés", error:"Erreurs", add:"Ajouter un téléchargement", start:"Démarrer", cancel:"Annuler", online:"● Connecté", offline:"○ Hors ligne" },
+      es: { all:"Todas", active:"Activas", torrent:"Torrents", paused:"Pausadas", done:"Completadas", error:"Errores", add:"Añadir descarga o torrent", start:"Iniciar", cancel:"Cancelar", online:"● Conectado", offline:"○ Desconectado" },
+      de: { all:"Alle", active:"Aktiv", torrent:"Torrents", paused:"Pausiert", done:"Fertig", error:"Fehler", add:"Download hinzufügen", start:"Starten", cancel:"Abbrechen", online:"● Verbunden", offline:"○ Offline" },
+      pt: { all:"Todos", active:"Ativos", torrent:"Torrents", paused:"Pausados", done:"Concluídos", error:"Erros", add:"Adicionar download", start:"Iniciar", cancel:"Cancelar", online:"● Conectado", offline:"○ Offline" },
+      tr: { all:"Tümü", active:"Aktif", torrent:"Torrentler", paused:"Duraklatıldı", done:"Tamamlandı", error:"Hatalar", add:"İndirme ekle", start:"Başlat", cancel:"İptal", online:"● Bağlı", offline:"○ Çevrimdışı" },
+      ru: { all:"Все", active:"Активные", torrent:"Торренты", paused:"На паузе", done:"Завершены", error:"Ошибки", add:"Добавить загрузку", start:"Начать", cancel:"Отмена", online:"● Подключено", offline:"○ Офлайн" },
+      zh: { all:"全部", active:"进行中", torrent:"种子", paused:"已暂停", done:"已完成", error:"错误", add:"添加下载或种子", start:"开始下载", cancel:"取消", online:"● 已连接", offline:"○ 离线" }
+    };
+    const langSel = document.getElementById("langSel");
+    let curLang = localStorage.getItem("rustidm_lang") || (navigator.language || "en").slice(0, 2);
+    if (!I18N[curLang]) curLang = "en";
+    langSel.value = curLang;
+
+    function applyLang() {
+      const t = I18N[curLang] || I18N.en;
+      document.documentElement.dir = curLang === "ar" ? "rtl" : "ltr";
+      document.querySelectorAll("#filters .chip").forEach((c) => {
+        if (t[c.dataset.f]) c.textContent = t[c.dataset.f];
+      });
+      document.querySelector("#modalBg h2").textContent = t.add;
+      document.getElementById("submitAdd").textContent = t.start;
+      document.getElementById("cancelAdd").textContent = t.cancel;
+    }
+    langSel.addEventListener("change", () => {
+      curLang = langSel.value;
+      localStorage.setItem("rustidm_lang", curLang);
+      applyLang();
+      refresh();
+    });
+    applyLang();
 
     let filter = "all";
     let items = [];

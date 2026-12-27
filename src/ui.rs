@@ -593,14 +593,21 @@ impl eframe::App for RustIdmApp {
                                 .color(TEXT_PRIMARY),
                         );
                         ui.add_space(4.0);
+                        let startup_label = if cfg!(target_os = "macos") {
+                            "Run on macOS Login"
+                        } else if cfg!(windows) {
+                            "Run on Windows Startup"
+                        } else {
+                            "Run on Startup"
+                        };
                         if ui
-                            .checkbox(&mut self.run_on_startup, "Run on Windows Startup")
+                            .checkbox(&mut self.run_on_startup, startup_label)
                             .changed()
                         {
                             match set_startup_enabled(self.run_on_startup) {
                                 Ok(()) => {
                                     self.protocol_status = Some(if self.run_on_startup {
-                                        "✓ Added to Windows Startup".to_string()
+                                        "✓ Added to Startup".to_string()
                                     } else {
                                         "Removed from Startup".to_string()
                                     });
@@ -1504,7 +1511,13 @@ fn is_startup_enabled() -> bool {
             .output()
             .is_ok_and(|o| o.status.success())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        dirs::home_dir()
+            .map(|h| h.join("Library/LaunchAgents/com.rustidm.pro.plist").exists())
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         false
     }
@@ -1546,9 +1559,42 @@ fn set_startup_enabled(enable: bool) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let home = dirs::home_dir().ok_or_else(|| "Home directory not found".to_string())?;
+        let agents_dir = home.join("Library/LaunchAgents");
+        let plist_path = agents_dir.join("com.rustidm.pro.plist");
+        if enable {
+            let exe = std::env::current_exe().map_err(|e| format!("Exe error: {e}"))?;
+            std::fs::create_dir_all(&agents_dir).map_err(|e| format!("Dir error: {e}"))?;
+            let plist = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.rustidm.pro</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{}</string>
+    <string>--background</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+"#,
+                exe.to_string_lossy()
+            );
+            std::fs::write(&plist_path, plist).map_err(|e| format!("Plist write error: {e}"))?;
+        } else if plist_path.exists() {
+            let _ = std::fs::remove_file(&plist_path);
+        }
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = enable;
-        Err("Windows only".to_string())
+        Err("Not supported on this OS".to_string())
     }
 }

@@ -2,30 +2,51 @@ use anyhow::{anyhow, Result};
 use reqwest::Client;
 use url::Url;
 
-/// Video hosting domains supported via optional `yt-dlp` helper binary.
+/// Video, audio, and social platforms supported via `yt-dlp`.
+/// Matched by exact domain OR any subdomain (e.g. `clips.twitch.tv`, `artist.bandcamp.com`).
 const VIDEO_HOSTS: &[&str] = &[
+    // Video & Streaming
     "youtube.com",
-    "www.youtube.com",
-    "m.youtube.com",
     "youtu.be",
     "tiktok.com",
-    "www.tiktok.com",
-    "vm.tiktok.com",
     "instagram.com",
-    "www.instagram.com",
     "x.com",
-    "www.x.com",
     "twitter.com",
-    "www.twitter.com",
     "vimeo.com",
-    "www.vimeo.com",
     "facebook.com",
-    "www.facebook.com",
     "fb.watch",
     "dailymotion.com",
-    "www.dailymotion.com",
+    "dai.ly",
     "twitch.tv",
-    "www.twitch.tv",
+    "kick.com",
+    "rumble.com",
+    "odysee.com",
+    "bitchute.com",
+    "bilibili.com",
+    "b23.tv",
+    "vk.com",
+    "vkvideo.ru",
+    "ok.ru",
+    "streamable.com",
+    "loom.com",
+    "ted.com",
+    "coub.com",
+    "wistia.com",
+    "d.tube",
+    // Social
+    "reddit.com",
+    "v.redd.it",
+    "pinterest.com",
+    "pin.it",
+    "threads.net",
+    "snapchat.com",
+    "linkedin.com",
+    "tumblr.com",
+    // Audio & Music
+    "soundcloud.com",
+    "bandcamp.com",
+    "mixcloud.com",
+    "audiomack.com",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +71,9 @@ pub fn is_video_url(s: &str) -> bool {
     let Some(host) = parsed.host_str().map(|h| h.to_lowercase()) else {
         return false;
     };
-    VIDEO_HOSTS.iter().any(|v| host == *v)
+    VIDEO_HOSTS
+        .iter()
+        .any(|v| host == *v || host.ends_with(&format!(".{v}")))
 }
 
 /// Synchronously classifies and rewrites share URLs that don't require network requests.
@@ -250,8 +273,16 @@ mod tests {
     fn test_mega_and_video_detection() {
         assert!(is_mega_url("https://mega.nz/file/AbCd1234#SecretKey"));
         assert!(is_video_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert!(is_video_url("https://music.youtube.com/watch?v=abc"));
         assert!(is_video_url("https://youtu.be/dQw4w9WgXcQ"));
         assert!(is_video_url("https://www.tiktok.com/@user/video/123456"));
+        assert!(is_video_url("https://clips.twitch.tv/SomeClip"));
+        assert!(is_video_url("https://soundcloud.com/artist/track"));
+        assert!(is_video_url("https://artist.bandcamp.com/track/song"));
+        assert!(is_video_url("https://old.reddit.com/r/rust/comments/abc/title/"));
+        assert!(is_video_url("https://rumble.com/v12345-title.html"));
+        assert!(is_video_url("https://www.bilibili.com/video/BV1xx411c7mD"));
         assert!(!is_video_url("https://example.com/movie.mp4"));
+        assert!(!is_video_url("https://notyoutube.com/watch?v=123"));
     }
 }

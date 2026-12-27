@@ -4,8 +4,8 @@
 
 <br />
 
-<a href="https://github.com/houssem2055/rust-idm/releases"><img src="assets/badges/release.svg" alt="Release v0.3.0" height="28" /></a>
-<a href="https://github.com/houssem2055/rust-idm/actions"><img src="assets/badges/ci.svg" alt="CI Build Win Mac ARM" height="28" /></a>
+<a href="https://github.com/houssem2055/rust-idm/releases"><img src="assets/badges/release.svg" alt="Release v0.3.2" height="28" /></a>
+<a href="https://github.com/houssem2055/rust-idm/actions"><img src="assets/badges/ci.svg" alt="CI Build Win Mac Linux" height="28" /></a>
 <a href="LICENSE"><img src="assets/badges/license.svg" alt="License MIT" height="28" /></a>
 <a href="https://www.rust-lang.org/"><img src="assets/badges/rust.svg" alt="Rust 1.101+" height="28" /></a>
 
@@ -44,7 +44,7 @@ Multi-segment HTTP/HTTPS acceleration • Native BitTorrent (`magnet:` & `.torre
 | **IDM-Style UX & Bulk Control** | **Multi-Select** (`Checkbox`, `Ctrl+Click`, `☑ All / ☐ None`) for bulk Resume/Pause/Delete, **Confirm Before Download** modal, **Desktop Toast Notifications**, Clipboard Monitor, and **`rustidm://`** protocol handler. |
 | **Deep Sleep & Efficiency** | **Single-Instance guard**, zero-repaint idle state, and Windows working-set trim drop background usage from `102% CPU` down to **`~1.2%` of 1 core & `~19 MB` RAM**. |
 | **Automation Ready** | Ships with **`rust-idm-cli`** for terminal/scripting and **`rust-idm-mcp`** (JSON-RPC 2.0 over stdio) for AI agents. |
-| **Cross-Platform** | Automated CI builds for **Windows x64**, **Windows ARM64**, **macOS Apple Silicon (M1–M4)**, and **macOS Intel**. |
+| **Cross-Platform** | Automated CI builds & native installers for **Windows x64/ARM64 (`.msi`)**, **macOS Apple Silicon & Intel (`.dmg`)**, **Linux (`.deb`, `.AppImage`, `.tar.gz`)**, and **Android (`.apk`)**. |
 
 ---
 
@@ -92,13 +92,15 @@ Measured on Windows with `rust-idm.exe --background`:
 
 Grab the latest pre-built package for your platform from [**GitHub Releases**](https://github.com/houssem2055/rust-idm/releases):
 
-| Platform | Artifact | Architecture |
+| Platform | Installer / Package | Portable Archive |
 | :--- | :--- | :--- |
-| **Windows (Intel / AMD)** | `rust-idm-windows-x64.zip` | `x86_64-pc-windows-msvc` |
-| **Windows ARM (Snapdragon / Surface)** | `rust-idm-windows-arm64.zip` | `aarch64-pc-windows-msvc` |
-| **macOS (Apple Silicon M1–M4)** | `rust-idm-macos-apple-silicon.zip` | `aarch64-apple-darwin` |
-| **macOS (Intel)** | `rust-idm-macos-intel.zip` | `x86_64-apple-darwin` |
-| **Android App (APK)** | `RustIDM-Pro-Android.apk` | Android 7.0+ (`minSdk 24`) |
+| **Windows (Intel / AMD)** | `rust-idm-windows-x64.msi` | `rust-idm-windows-x64.zip` |
+| **Windows ARM (Snapdragon / Surface)** | `rust-idm-windows-arm64.msi` | `rust-idm-windows-arm64.zip` |
+| **macOS (Apple Silicon M1–M4)** | `rust-idm-macos-apple-silicon.dmg` | `rust-idm-macos-apple-silicon.zip` |
+| **macOS (Intel)** | `rust-idm-macos-intel.dmg` | `rust-idm-macos-intel.zip` |
+| **Linux (Ubuntu / Debian / Mint / Kali)** | `rust-idm-linux-x64.deb` | `rust-idm-linux-x64.zip` |
+| **Linux (Universal — All Distros)** | `rust-idm-linux-x64.AppImage` | `rust-idm-linux-x64.tar.gz` |
+| **Android App (7.0+)** | `RustIDM-Pro-Android.apk` | — |
 | **Browser Extension (Chrome/Edge/Opera)** | `browser-extension-rustidm-pro-v1.1.2.zip` | Manifest V3 |
 | **Browser Extension (Firefox AMO)** | `browser-extension-rustidm-pro-firefox-v1.1.3.zip` | Gecko MV3 |
 

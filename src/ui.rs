@@ -83,6 +83,7 @@ pub struct RustIdmApp {
     pending_queue: Arc<Mutex<Vec<PendingDownload>>>,
     _tray_handles: Option<TrayHandles>,
     minimize_to_tray: bool,
+    deep_sleep_trimmed: bool,
     run_on_startup: bool,
     allow_exit: bool,
     selected_id: Option<String>,
@@ -142,6 +143,7 @@ impl RustIdmApp {
             pending_queue,
             _tray_handles: tray_handles,
             minimize_to_tray: true,
+            deep_sleep_trimmed: false,
             run_on_startup: is_startup_enabled(),
             allow_exit: false,
             selected_id: None,
@@ -174,7 +176,9 @@ impl RustIdmApp {
         {
             self.is_visible_flag.store(false, Ordering::Relaxed);
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            trim_working_set();
         }
     }
 
@@ -226,6 +230,19 @@ impl RustIdmApp {
 impl eframe::App for RustIdmApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_tray_and_close(ctx);
+
+        // Deep Sleep when hidden in tray: skip all egui layout/rendering,
+        // trim unused RAM pages once, and yield to the OS scheduler.
+        if !self.is_visible_flag.load(Ordering::Relaxed) {
+            if !self.deep_sleep_trimmed {
+                self.deep_sleep_trimmed = true;
+                trim_working_set();
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            return;
+        }
+        self.deep_sleep_trimmed = false;
+
         self.poll_clipboard();
 
         // Pull next incoming download awaiting user approval
@@ -1496,6 +1513,20 @@ fn draw_brand_logo(ui: &mut egui::Ui, size: f32) {
         [egui::pos2(c.x - s * 0.24, c.y + s * 0.28), egui::pos2(c.x + s * 0.24, c.y + s * 0.28)],
         egui::Stroke::new(2.8_f32, STATUS_SUCCESS),
     );
+}
+
+fn trim_working_set() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn SetProcessWorkingSetSize(hProcess: isize, dwMin: usize, dwMax: usize) -> i32;
+        }
+        unsafe {
+            SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
 }
 
 fn is_startup_enabled() -> bool {

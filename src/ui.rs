@@ -229,6 +229,12 @@ pub struct RustIdmApp {
     // Batch URL modal & Refresh expired link modal
     show_batch_modal: bool,
     show_qr_modal: bool,
+    show_shortcuts_modal: bool,
+    show_status_modal: bool,
+    compact_view: bool,
+    ui_scale: f32,
+    focus_search: bool,
+    toasts: Vec<(String, Instant)>,
     torrent_files_modal: Option<(String, Vec<rust_idm::engine::TorrentFileEntry>)>,
     batch_urls_text: String,
     refresh_link_id: Option<String>,
@@ -319,6 +325,12 @@ impl RustIdmApp {
             show_speed_graph: false,
             show_batch_modal: false,
             show_qr_modal: false,
+            show_shortcuts_modal: false,
+            show_status_modal: false,
+            compact_view: false,
+            ui_scale: 1.0,
+            focus_search: false,
+            toasts: Vec::new(),
             torrent_files_modal: None,
             batch_urls_text: String::new(),
             refresh_link_id: None,
@@ -495,11 +507,17 @@ impl eframe::App for RustIdmApp {
             .map(|i| i.id.clone())
             .collect();
 
-        // Keyboard shortcuts: Ctrl+N (Add URL), Ctrl+A (Select All), Delete, Space (Pause/Resume)
+        // Keyboard shortcuts: Ctrl+N (Add URL), Ctrl+A (Select All), Ctrl+F (Search), Delete, Space, F1 (Help)
         if !ctx.wants_keyboard_input() {
             if ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(egui::Key::N)) {
                 self.show_add_modal = true;
                 self.url_error = None;
+            }
+            if ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(egui::Key::F)) {
+                self.focus_search = true;
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+                self.show_shortcuts_modal = !self.show_shortcuts_modal;
             }
             if ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(egui::Key::A)) {
                 for id in &filtered_ids {
@@ -1182,6 +1200,39 @@ impl eframe::App for RustIdmApp {
                                 true,
                             );
                         }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_sized(
+                                    [(ui.available_width() - 6.0) * 0.5, 24.0],
+                                    egui::Button::new("🩺 Status"),
+                                )
+                                .on_hover_text("Check yt-dlp, ffmpeg, curl, deno & LAN status")
+                                .clicked()
+                            {
+                                self.show_status_modal = true;
+                            }
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), 24.0],
+                                    egui::Button::new("⌨ Keys (F1)"),
+                                )
+                                .on_hover_text("View keyboard shortcuts")
+                                .clicked()
+                            {
+                                self.show_shortcuts_modal = true;
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Scale:").size(11.0).color(TEXT_SECONDARY));
+                            for (lbl, sc) in [("90%", 0.9_f32), ("100%", 1.0), ("115%", 1.15), ("125%", 1.25)] {
+                                let active = (self.ui_scale - sc).abs() < 0.01;
+                                if ui.selectable_label(active, lbl).clicked() {
+                                    self.ui_scale = sc;
+                                    ctx.set_zoom_factor(sc);
+                                    self.toasts.push((format!("UI Scale: {lbl}"), Instant::now()));
+                                }
+                            }
+                        });
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if ui
@@ -1693,18 +1744,39 @@ impl eframe::App for RustIdmApp {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("🔍").color(TEXT_SECONDARY));
-                            ui.add(
+                            let te_resp = ui.add(
                                 egui::TextEdit::singleline(&mut self.search_query)
-                                    .hint_text(tr(lang, "search_hint"))
+                                    .hint_text(format!("{} (Ctrl+F)", tr(lang, "search_hint")))
                                     .frame(false)
-                                    .desired_width((ui.available_width() - 150.0).max(120.0)),
+                                    .desired_width((ui.available_width() - 210.0).max(110.0)),
                             );
+                            if self.focus_search {
+                                te_resp.request_focus();
+                                self.focus_search = false;
+                            }
                             if !self.search_query.is_empty() && ui.button("✕").clicked() {
                                 self.search_query.clear();
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
+                                    if ui
+                                        .button(if self.compact_view { "▦" } else { "▤" })
+                                        .on_hover_text(if self.compact_view {
+                                            "Switch to Card View"
+                                        } else {
+                                            "Switch to Compact Table View"
+                                        })
+                                        .clicked()
+                                    {
+                                        self.compact_view = !self.compact_view;
+                                        let msg = if self.compact_view {
+                                            "Switched to Compact Table View"
+                                        } else {
+                                            "Switched to Card View"
+                                        };
+                                        self.toasts.push((msg.to_string(), Instant::now()));
+                                    }
                                     egui::ComboBox::from_id_salt("sort_by")
                                         .width(105.0)
                                         .selected_text(self.sort_by.label())
@@ -1726,10 +1798,154 @@ impl eframe::App for RustIdmApp {
                 let filtered = self.filtered_items(&items_snapshot);
                 if filtered.is_empty() {
                     ui.centered_and_justified(|ui| {
-                        ui.label(
-                            egui::RichText::new(tr(lang, "empty_list"))
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(30.0);
+                            ui.label(
+                                egui::RichText::new("⬇")
+                                    .size(36.0)
+                                    .color(ACCENT_PRIMARY),
+                            );
+                            ui.add_space(8.0);
+                            ui.label(
+                                egui::RichText::new(tr(lang, "empty_list"))
+                                    .size(15.0)
+                                    .strong()
+                                    .color(TEXT_PRIMARY),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new(
+                                    "Paste a link (Ctrl+N), drop a .torrent file, or send from your browser / phone.",
+                                )
+                                .size(12.0)
                                 .color(TEXT_SECONDARY),
-                        );
+                            );
+                            ui.add_space(12.0);
+                            if ui
+                                .add_sized(
+                                    [150.0, 32.0],
+                                    egui::Button::new(tr(lang, "add_url")).fill(ACCENT_PRIMARY),
+                                )
+                                .clicked()
+                            {
+                                self.show_add_modal = true;
+                                self.url_error = None;
+                            }
+                        });
+                    });
+                } else if self.compact_view {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for item in filtered {
+                            let is_selected = self.selected_ids.contains(&item.id);
+                            let pct = (item.progress() * 100.0).clamp(0.0, 100.0);
+                            let row_resp = egui::Frame::none()
+                                .fill(if is_selected { BG_SURFACE } else { BG_CARD })
+                                .stroke(egui::Stroke::new(
+                                    if is_selected { 1.2_f32 } else { 0.5_f32 },
+                                    if is_selected { ACCENT_PRIMARY } else { BORDER_SUBTLE },
+                                ))
+                                .rounding(5.0)
+                                .inner_margin(egui::Margin::symmetric(10.0, 5.0))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let mut checked = is_selected;
+                                        if ui.checkbox(&mut checked, "").changed() {
+                                            if checked {
+                                                self.selected_ids.insert(item.id.clone());
+                                                self.selected_id = Some(item.id.clone());
+                                            } else {
+                                                self.selected_ids.remove(&item.id);
+                                            }
+                                        }
+                                        ui.add_sized(
+                                            [260.0, 18.0],
+                                            egui::Label::new(
+                                                egui::RichText::new(&item.filename)
+                                                    .size(12.0)
+                                                    .color(TEXT_PRIMARY),
+                                            )
+                                            .truncate(),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(format!("{pct:.0}%"))
+                                                .size(11.5)
+                                                .color(ACCENT_CYAN),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(
+                                                item.total_size
+                                                    .map(format_bytes)
+                                                    .unwrap_or_else(|| "—".into()),
+                                            )
+                                            .size(11.5)
+                                            .color(TEXT_SECONDARY),
+                                        );
+                                        if item.status == DownloadStatus::Downloading {
+                                            ui.label(
+                                                egui::RichText::new(format_speed(item.speed_bps))
+                                                    .size(11.5)
+                                                    .color(ACCENT_CYAN),
+                                            );
+                                        } else {
+                                            status_label(
+                                                ui,
+                                                &item.status,
+                                                item.segments.len(),
+                                                item.is_torrent(),
+                                                item.peers,
+                                            );
+                                        }
+                                    });
+                                })
+                                .response
+                                .interact(egui::Sense::click());
+                            if row_resp.clicked() {
+                                self.selected_ids.clear();
+                                self.selected_ids.insert(item.id.clone());
+                                self.selected_id = Some(item.id.clone());
+                            }
+                            if row_resp.double_clicked()
+                                && item.status == DownloadStatus::Completed
+                            {
+                                let path = item.save_dir.join(&item.filename);
+                                if path.exists() {
+                                    open_file(&path);
+                                } else {
+                                    open_folder(&item.save_dir);
+                                }
+                            }
+                            row_resp.context_menu(|ui| {
+                                if ui.button("Open File").clicked() {
+                                    open_file(&item.save_dir.join(&item.filename));
+                                    ui.close_menu();
+                                }
+                                if ui.button("Open Folder").clicked() {
+                                    open_folder(&item.save_dir);
+                                    ui.close_menu();
+                                }
+                                if item.status == DownloadStatus::Downloading {
+                                    if ui.button("Pause").clicked() {
+                                        self.manager.pause_download(&item.id);
+                                        ui.close_menu();
+                                    }
+                                } else if ui.button("Resume").clicked() {
+                                    self.manager.start_download(item.id.clone());
+                                    ui.close_menu();
+                                }
+                                if !item.is_torrent() && ui.button("Refresh Link").clicked() {
+                                    self.refresh_link_id = Some(item.id.clone());
+                                    self.refresh_link_url = item.url.clone();
+                                    ui.close_menu();
+                                }
+                                if ui.button("Delete").clicked() {
+                                    self.confirm_delete_id = Some(item.id.clone());
+                                    self.confirm_delete_bulk.clear();
+                                    self.delete_disk_file = false;
+                                    ui.close_menu();
+                                }
+                            });
+                            ui.add_space(3.0);
+                        }
                     });
                 } else {
                     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -2245,6 +2461,110 @@ impl eframe::App for RustIdmApp {
                         }
                     });
                 });
+        }
+
+        // Keyboard Shortcuts Help Modal (F1)
+        if self.show_shortcuts_modal {
+            egui::Window::new("Keyboard Shortcuts (F1)")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_width(340.0);
+                    egui::Grid::new("shortcuts_grid")
+                        .num_columns(2)
+                        .spacing([24.0, 6.0])
+                        .show(ui, |ui| {
+                            for (key, desc) in [
+                                ("Ctrl + N", "Add new download URL"),
+                                ("Ctrl + F", "Focus search bar"),
+                                ("Ctrl + A", "Select all visible items"),
+                                ("Space", "Pause / Resume selected"),
+                                ("Delete", "Delete selected item(s)"),
+                                ("Double-Click", "Open completed file"),
+                                ("Right-Click", "Open context menu"),
+                                ("F1", "Toggle this shortcuts help"),
+                            ] {
+                                ui.label(egui::RichText::new(key).strong().color(ACCENT_CYAN));
+                                ui.label(desc);
+                                ui.end_row();
+                            }
+                        });
+                    ui.add_space(8.0);
+                    if ui.button("Close").clicked() {
+                        self.show_shortcuts_modal = false;
+                    }
+                });
+        }
+
+        // System Status / Diagnostics Modal
+        if self.show_status_modal {
+            let has_tool = |name: &str| -> bool {
+                std::process::Command::new(name)
+                    .arg("--version")
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false)
+            };
+            egui::Window::new("System Status & Diagnostics")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_width(380.0);
+                    for (label, ok) in [
+                        ("yt-dlp (video/audio)", has_tool("yt-dlp")),
+                        ("ffmpeg (merge/convert)", has_tool("ffmpeg")),
+                        ("curl (FTP/FTPS)", has_tool("curl")),
+                        ("deno (JS runtime)", has_tool("deno")),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(if ok { "●" } else { "○" })
+                                    .color(if ok { STATUS_SUCCESS } else { TEXT_SECONDARY }),
+                            );
+                            ui.label(format!("{label}: {}", if ok { "Installed" } else { "Not found" }));
+                        });
+                    }
+                    ui.separator();
+                    ui.label(format!("Version: v{CURRENT_VERSION}"));
+                    ui.label(format!("Mobile LAN URL: {}", self.cached_mobile_url));
+                    ui.label(format!(
+                        "Capture Server (45678): {}",
+                        if self.server_online.load(Ordering::Relaxed) {
+                            "Online"
+                        } else {
+                            "Offline"
+                        }
+                    ));
+                    ui.add_space(8.0);
+                    if ui.button("Close").clicked() {
+                        self.show_status_modal = false;
+                    }
+                });
+        }
+
+        // Auto-expiring floating Toast Notifications (bottom-right)
+        self.toasts.retain(|(_, ts)| ts.elapsed() < Duration::from_secs(4));
+        if !self.toasts.is_empty() {
+            egui::Area::new(egui::Id::new("toast_area"))
+                .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])
+                .show(ctx, |ui| {
+                    for (msg, _) in &self.toasts {
+                        egui::Frame::none()
+                            .fill(BG_SURFACE)
+                            .stroke(egui::Stroke::new(1.0_f32, ACCENT_PRIMARY))
+                            .rounding(8.0)
+                            .inner_margin(egui::Margin::symmetric(12.0, 7.0))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(msg).size(12.0).color(TEXT_PRIMARY));
+                            });
+                        ui.add_space(4.0);
+                    }
+                });
+            ctx.request_repaint_after(Duration::from_millis(500));
         }
 
         // Offline Phone QR Code Modal

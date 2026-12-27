@@ -791,9 +791,9 @@ impl eframe::App for RustIdmApp {
                     let (pill_text, pill_color) = if !online {
                         (format!("○ Capture Port {LISTEN_PORT} Busy"), STATUS_ERROR)
                     } else if enabled {
-                        (format!("● Auto-Capture ON (Port {LISTEN_PORT})"), STATUS_SUCCESS)
+                        (format!("● ON · {LISTEN_PORT}"), STATUS_SUCCESS)
                     } else {
-                        (format!("⏸ Auto-Capture Paused"), STATUS_WARNING)
+                        (format!("⏸ Paused · {LISTEN_PORT}"), STATUS_WARNING)
                     };
 
                     let pill_btn = egui::Button::new(
@@ -817,8 +817,8 @@ impl eframe::App for RustIdmApp {
                         }
                         ui.add_space(4.0);
                         egui::ComboBox::from_id_salt("lang_selector")
-                            .width(96.0)
-                            .selected_text(format!("🌐 {}", self.lang.code().to_uppercase()))
+                            .width(64.0)
+                            .selected_text(self.lang.code().to_uppercase())
                             .show_ui(ui, |ui| {
                                 for &l in Lang::ALL {
                                     if ui
@@ -841,9 +841,9 @@ impl eframe::App for RustIdmApp {
                         ui.add_space(6.0);
                         let current_limit = self.manager.speed_limit_kbps.load(Ordering::Relaxed);
                         let label = match current_limit {
-                            0 => "Speed: Unlimited".to_string(),
-                            k if k >= 1024 => format!("Speed: {} MB/s", k / 1024),
-                            k => format!("Speed: {} KB/s", k),
+                            0 => "Unlimited".to_string(),
+                            k if k >= 1024 => format!("{} MB/s", k / 1024),
+                            k => format!("{} KB/s", k),
                         };
                         egui::ComboBox::from_id_salt("speed_limit")
                             .selected_text(label)
@@ -950,7 +950,7 @@ impl eframe::App for RustIdmApp {
                 if ui
                     .add_sized(
                         [ui.available_width(), 30.0],
-                        egui::Button::new("📱 Mobile PWA / QR").rounding(8.0),
+                        egui::Button::new("Mobile PWA / QR").rounding(8.0),
                     )
                     .on_hover_text("Open offline QR code to pair your phone")
                     .clicked()
@@ -961,7 +961,7 @@ impl eframe::App for RustIdmApp {
                 if ui
                     .add_sized(
                         [ui.available_width(), 30.0],
-                        egui::Button::new("🩺 System Status").rounding(8.0),
+                        egui::Button::new("System Status").rounding(8.0),
                     )
                     .on_hover_text("Check yt-dlp, ffmpeg, curl, deno & LAN status")
                     .clicked()
@@ -1429,7 +1429,7 @@ impl eframe::App for RustIdmApp {
                         .add_sized(
                             [ui.available_width(), 26.0],
                             egui::Button::new(
-                                egui::RichText::new(format!("⏻ {}", tr(lang, "quit_all")))
+                                egui::RichText::new(tr(lang, "quit_all"))
                                     .size(11.5)
                                     .color(STATUS_ERROR),
                             ),
@@ -2209,7 +2209,7 @@ impl eframe::App for RustIdmApp {
                                                 }
                                                 if ui
                                                     .add(
-                                                        egui::Button::new("📁")
+                                                        egui::Button::new("Folder")
                                                             .fill(BG_SURFACE)
                                                             .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
                                                             .rounding(7.0),

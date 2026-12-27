@@ -61,6 +61,7 @@ pub fn spawn_capture_server(
     show_window_flag: Arc<AtomicBool>,
     confirm_before_download: Arc<AtomicBool>,
     pending_queue: Arc<Mutex<Vec<PendingDownload>>>,
+    api_pin: Arc<Mutex<Option<String>>>,
 ) {
     tokio::spawn(async move {
         let addr = format!("0.0.0.0:{LISTEN_PORT}");
@@ -77,18 +78,20 @@ pub fn spawn_capture_server(
         };
 
         loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
+            let Ok((mut socket, peer_addr)) = listener.accept().await else {
                 continue;
             };
+            let is_loopback = peer_addr.ip().is_loopback();
             let mgr = manager.clone();
             let dir = default_dir.clone();
             let en = enabled.clone();
             let show_flag = show_window_flag.clone();
             let confirm_flag = confirm_before_download.clone();
             let pending = pending_queue.clone();
+            let pin_arc = api_pin.clone();
 
             tokio::spawn(async move {
-                let Some((method, path, body_str)) = read_http_request(&mut socket).await else {
+                let Some((method, path, pin_hdr, body_str)) = read_http_request(&mut socket).await else {
                     return;
                 };
 
@@ -96,6 +99,23 @@ pub fn spawn_capture_server(
                     let resp = http_response(204, "No Content", "");
                     let _ = socket.write_all(resp.as_bytes()).await;
                     return;
+                }
+
+                // Enforce optional PIN for non-loopback (LAN phone) API requests
+                let is_api = matches!(path.as_str(), "/list" | "/add" | "/pause" | "/resume" | "/remove");
+                if is_api && !is_loopback {
+                    let required_pin = pin_arc.lock().ok().and_then(|g| g.clone());
+                    if let Some(expected) = required_pin.filter(|p| !p.trim().is_empty()) {
+                        if pin_hdr.as_deref() != Some(expected.trim()) {
+                            let resp = http_response(
+                                401,
+                                "Unauthorized",
+                                "{\"error\":\"PIN required\"}",
+                            );
+                            let _ = socket.write_all(resp.as_bytes()).await;
+                            return;
+                        }
+                    }
                 }
 
                 if method == "GET" && (path == "/" || path == "/mobile" || path == "/index.html") {
@@ -271,12 +291,15 @@ pub fn spawn_capture_server(
     });
 }
 
-async fn read_http_request(socket: &mut TcpStream) -> Option<(String, String, String)> {
+async fn read_http_request(
+    socket: &mut TcpStream,
+) -> Option<(String, String, Option<String>, String)> {
     const MAX_REQ_BYTES: usize = 1024 * 1024;
     let mut data = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let mut header_end: Option<usize> = None;
     let mut content_length: usize = 0;
+    let mut pin_header: Option<String> = None;
 
     loop {
         let n = match tokio::time::timeout(Duration::from_secs(5), socket.read(&mut chunk)).await {
@@ -296,6 +319,8 @@ async fn read_http_request(socket: &mut TcpStream) -> Option<(String, String, St
                     if let Some((k, v)) = line.split_once(':') {
                         if k.trim().eq_ignore_ascii_case("content-length") {
                             content_length = v.trim().parse::<usize>().unwrap_or(0);
+                        } else if k.trim().eq_ignore_ascii_case("x-rustidm-pin") {
+                            pin_header = Some(v.trim().to_string());
                         }
                     }
                 }
@@ -318,7 +343,7 @@ async fn read_http_request(socket: &mut TcpStream) -> Option<(String, String, St
     let path = parts.next().unwrap_or("/").to_string();
     let body_end = (end + content_length).min(data.len());
     let body_str = String::from_utf8_lossy(&data[end..body_end]).to_string();
-    Some((method, path, body_str))
+    Some((method, path, pin_header, body_str))
 }
 
 fn http_response(status: u16, reason: &str, body: &str) -> String {
@@ -331,7 +356,7 @@ fn typed_http_response(status: u16, reason: &str, content_type: &str, body: &str
          Content-Type: {content_type}\r\n\
          Access-Control-Allow-Origin: *\r\n\
          Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
-         Access-Control-Allow-Headers: Content-Type\r\n\
+         Access-Control-Allow-Headers: Content-Type, X-RustIDM-Pin\r\n\
          Access-Control-Allow-Private-Network: true\r\n\
          Content-Length: {}\r\n\
          Connection: close\r\n\r\n\

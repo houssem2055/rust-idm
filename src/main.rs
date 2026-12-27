@@ -159,6 +159,7 @@ fn main() -> eframe::Result<()> {
     let is_visible_flag = Arc::new(AtomicBool::new(!start_in_background));
     let confirm_before_download = Arc::new(AtomicBool::new(true));
     let pending_queue = Arc::new(std::sync::Mutex::new(Vec::<server::PendingDownload>::new()));
+    let api_pin = Arc::new(std::sync::Mutex::new(None::<String>));
 
     {
         let _guard = runtime.enter();
@@ -170,6 +171,7 @@ fn main() -> eframe::Result<()> {
             show_window_flag.clone(),
             confirm_before_download.clone(),
             pending_queue.clone(),
+            api_pin.clone(),
         );
     }
 
@@ -294,6 +296,7 @@ fn main() -> eframe::Result<()> {
                 tray_handles,
                 confirm_before_download,
                 pending_queue,
+                api_pin,
             )))
         }),
     )

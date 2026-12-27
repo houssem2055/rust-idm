@@ -132,6 +132,8 @@ pub struct RustIdmApp {
     is_visible_flag: Arc<AtomicBool>,
     confirm_before_download: Arc<AtomicBool>,
     pending_queue: Arc<Mutex<Vec<PendingDownload>>>,
+    api_pin: Arc<Mutex<Option<String>>>,
+    api_pin_input: String,
     _tray_handles: Option<TrayHandles>,
     minimize_to_tray: bool,
     deep_sleep_trimmed: bool,
@@ -193,6 +195,7 @@ impl RustIdmApp {
         tray_handles: Option<TrayHandles>,
         confirm_before_download: Arc<AtomicBool>,
         pending_queue: Arc<Mutex<Vec<PendingDownload>>>,
+        api_pin: Arc<Mutex<Option<String>>>,
     ) -> Self {
         let default_dir = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
         let mut clipboard = arboard::Clipboard::new().ok();
@@ -216,6 +219,8 @@ impl RustIdmApp {
             is_visible_flag,
             confirm_before_download,
             pending_queue,
+            api_pin,
+            api_pin_input: String::new(),
             _tray_handles: tray_handles,
             minimize_to_tray: true,
             deep_sleep_trimmed: false,
@@ -806,6 +811,50 @@ impl eframe::App for RustIdmApp {
                                 .shutdown_when_done
                                 .store(shutdown_on, Ordering::Relaxed);
                         }
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Phone PIN:").size(11.0).color(TEXT_SECONDARY));
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut self.api_pin_input)
+                                        .hint_text("Optional")
+                                        .password(true)
+                                        .desired_width(82.0),
+                                )
+                                .changed()
+                            {
+                                let trimmed = self.api_pin_input.trim().to_string();
+                                if let Ok(mut p) = self.api_pin.lock() {
+                                    *p = if trimmed.is_empty() { None } else { Some(trimmed) };
+                                }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            let cur_max = self.manager.max_concurrent.load(Ordering::Relaxed);
+                            let label = if cur_max == 0 {
+                                "Max Queue: ∞".to_string()
+                            } else {
+                                format!("Max Queue: {cur_max}")
+                            };
+                            egui::ComboBox::from_id_salt("max_concurrent")
+                                .width(156.0)
+                                .selected_text(label)
+                                .show_ui(ui, |ui| {
+                                    for (val, text) in [
+                                        (0usize, "Unlimited"),
+                                        (1, "1 at a time"),
+                                        (2, "2 at a time"),
+                                        (3, "3 at a time"),
+                                        (5, "5 at a time"),
+                                    ] {
+                                        if ui.selectable_label(cur_max == val, text).clicked() {
+                                            self.manager
+                                                .max_concurrent
+                                                .store(val, Ordering::Relaxed);
+                                        }
+                                    }
+                                });
+                        });
                         ui.add_space(4.0);
                         if ui
                             .add_sized(

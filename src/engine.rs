@@ -1045,6 +1045,19 @@ impl DownloadManager {
     }
 
     async fn run_download(&self, id: String) {
+        // Respect max_concurrent queue limit (0 = unlimited)
+        loop {
+            let max_c = self.max_concurrent.load(Ordering::Relaxed);
+            if max_c == 0 {
+                break;
+            }
+            let active_count = self.active_cancels.lock().await.len();
+            if active_count < max_c {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+
         // Prevent duplicate runs for the same ID
         {
             let cancels = self.active_cancels.lock().await;

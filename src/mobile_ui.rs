@@ -549,10 +549,25 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
       }).join("");
     }
 
+    function apiHeaders(extra = {}) {
+      const h = { ...extra };
+      const pin = localStorage.getItem("rustidm_pin") || "";
+      if (pin) h["X-RustIDM-Pin"] = pin;
+      return h;
+    }
+
     async function refresh() {
       if (document.hidden) return;
       try {
-        const res = await fetch("/list");
+        const res = await fetch("/list", { headers: apiHeaders() });
+        if (res.status === 401) {
+          const entered = prompt("Enter RustIDM Pro Phone PIN:");
+          if (entered !== null) {
+            localStorage.setItem("rustidm_pin", entered.trim());
+            refresh();
+          }
+          return;
+        }
         if (!res.ok) throw new Error();
         items = await res.json();
         pillEl.textContent = "● Connected";
@@ -568,7 +583,7 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
       try {
         const r = await fetch(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: apiHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ id, ...extra })
         });
         if (r.ok) {
@@ -615,7 +630,7 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
       try {
         const r = await fetch("/add", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: apiHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             url,
             filename: nameInput.value.trim() || null,

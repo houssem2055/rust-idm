@@ -203,6 +203,7 @@ pub struct RustIdmApp {
     cached_mobile_url: String,
     lang: Lang,
     fonts_loaded: bool,
+    heavy_fonts_loaded: bool,
     theme: AppTheme,
 
     // Add URL modal state
@@ -317,6 +318,7 @@ impl RustIdmApp {
             cached_mobile_url: rust_idm::server::mobile_remote_url(),
             lang: load_saved_lang(),
             fonts_loaded: false,
+            heavy_fonts_loaded: false,
             theme: AppTheme::Dark,
             show_add_modal: false,
             new_url: String::new(),
@@ -458,11 +460,18 @@ impl eframe::App for RustIdmApp {
 
         self.poll_clipboard();
 
-        // Always load system Unicode font fallbacks once so all 20 language names
-        // in the dropdown render crisp glyphs (no missing □□□ boxes) from first frame.
-        if !self.fonts_loaded {
-            install_unicode_fallback_font(ctx);
+        // Load lightweight core Unicode fallback (Arabic/Urdu/Persian/Latin/Cyrillic) at startup
+        // to keep GUI RAM low (~90 MB); load heavy CJK/Indic fonts only when selected.
+        let needs_heavy = matches!(
+            self.lang,
+            Lang::Zh | Lang::Ja | Lang::Ko | Lang::Hi | Lang::Bn
+        );
+        if !self.fonts_loaded || (needs_heavy && !self.heavy_fonts_loaded) {
+            install_unicode_fallback_font(ctx, needs_heavy);
             self.fonts_loaded = true;
+            if needs_heavy {
+                self.heavy_fonts_loaded = true;
+            }
         }
         let lang = self.lang;
 
@@ -814,9 +823,13 @@ impl eframe::App for RustIdmApp {
                                     {
                                         self.lang = l;
                                         save_lang(l);
-                                        if !self.fonts_loaded && l.needs_unicode_font() {
-                                            install_unicode_fallback_font(ctx);
-                                            self.fonts_loaded = true;
+                                        let needs_heavy = matches!(
+                                            l,
+                                            Lang::Zh | Lang::Ja | Lang::Ko | Lang::Hi | Lang::Bn
+                                        );
+                                        if needs_heavy && !self.heavy_fonts_loaded {
+                                            install_unicode_fallback_font(ctx, true);
+                                            self.heavy_fonts_loaded = true;
                                         }
                                     }
                                 }
@@ -3236,33 +3249,42 @@ fn save_lang(lang: Lang) {
     let _ = std::fs::write(p, lang.code());
 }
 
-fn install_unicode_fallback_font(ctx: &egui::Context) {
+fn install_unicode_fallback_font(ctx: &egui::Context, include_heavy_cjk_indic: bool) {
     let candidates: &[&str] = if cfg!(windows) {
-        &[
-            r"C:\Windows\Fonts\segoeui.ttf",
-            r"C:\Windows\Fonts\tahoma.ttf",
-            r"C:\Windows\Fonts\arial.ttf",
-            r"C:\Windows\Fonts\Nirmala.ttf",
-            r"C:\Windows\Fonts\msyh.ttc",
-            r"C:\Windows\Fonts\msgothic.ttc",
-            r"C:\Windows\Fonts\malgun.ttf",
-        ]
+        if include_heavy_cjk_indic {
+            &[
+                r"C:\Windows\Fonts\segoeui.ttf",
+                r"C:\Windows\Fonts\Nirmala.ttf",
+                r"C:\Windows\Fonts\msyh.ttc",
+                r"C:\Windows\Fonts\msgothic.ttc",
+                r"C:\Windows\Fonts\malgun.ttf",
+            ]
+        } else {
+            &[r"C:\Windows\Fonts\segoeui.ttf"]
+        }
     } else if cfg!(target_os = "macos") {
-        &[
-            "/System/Library/Fonts/SFNS.ttf",
-            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-            "/System/Library/Fonts/Hiragino Sans GB.ttc",
-            "/System/Library/Fonts/AppleSDGothicNeo.ttc",
-        ]
-    } else {
+        if include_heavy_cjk_indic {
+            &[
+                "/System/Library/Fonts/SFNS.ttf",
+                "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+                "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+            ]
+        } else {
+            &["/System/Library/Fonts/SFNS.ttf"]
+        }
+    } else if include_heavy_cjk_indic {
         &[
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
-            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
             "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
             "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
             "/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf",
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        ]
+    } else {
+        &[
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
         ]
     };
 

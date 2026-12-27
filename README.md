@@ -4,7 +4,7 @@
 
 <br />
 
-<a href="https://github.com/houssem2055/rust-idm/releases"><img src="assets/badges/release.svg" alt="Release v0.10.0" height="28" /></a>
+<a href="https://github.com/houssem2055/rust-idm/releases"><img src="assets/badges/release.svg" alt="Release v0.13.0" height="28" /></a>
 <a href="https://github.com/houssem2055/rust-idm/actions"><img src="assets/badges/ci.svg" alt="CI Build Win Mac Linux" height="28" /></a>
 <a href="LICENSE"><img src="assets/badges/license.svg" alt="License MIT" height="28" /></a>
 <a href="https://www.rust-lang.org/"><img src="assets/badges/rust.svg" alt="Rust 1.101+" height="28" /></a>

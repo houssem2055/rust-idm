@@ -11,8 +11,8 @@ android {
         applicationId = "com.rustidm.pro"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.12.0"
+        versionCode = 5
+        versionName = "0.13.0"
     }
 
     signingConfigs {

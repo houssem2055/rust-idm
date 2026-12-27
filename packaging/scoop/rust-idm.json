@@ -1,0 +1,38 @@
+{
+  "version": "0.3.2",
+  "description": "High-speed multi-threaded download manager & BitTorrent client in Rust",
+  "homepage": "https://github.com/houssem2055/rust-idm",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/houssem2055/rust-idm/releases/download/v0.3.2/rust-idm-windows-x64.zip",
+      "hash": "REPLACE_WITH_SHA256"
+    },
+    "arm64": {
+      "url": "https://github.com/houssem2055/rust-idm/releases/download/v0.3.2/rust-idm-windows-arm64.zip",
+      "hash": "REPLACE_WITH_SHA256"
+    }
+  },
+  "bin": [
+    "rust-idm.exe",
+    "rust-idm-cli.exe",
+    "rust-idm-mcp.exe"
+  ],
+  "shortcuts": [
+    [
+      "rust-idm.exe",
+      "RustIDM Pro"
+    ]
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/houssem2055/rust-idm/releases/download/v$version/rust-idm-windows-x64.zip"
+      },
+      "arm64": {
+        "url": "https://github.com/houssem2055/rust-idm/releases/download/v$version/rust-idm-windows-arm64.zip"
+      }
+    }
+  }
+}

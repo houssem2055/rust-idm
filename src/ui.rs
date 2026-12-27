@@ -68,6 +68,54 @@ pub fn apply_figma_theme(ctx: &egui::Context) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppTheme {
+    Dark,
+    Oled,
+    Light,
+}
+
+impl AppTheme {
+    fn next(self) -> Self {
+        match self {
+            AppTheme::Dark => AppTheme::Oled,
+            AppTheme::Oled => AppTheme::Light,
+            AppTheme::Light => AppTheme::Dark,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            AppTheme::Dark => "🌙 Dark",
+            AppTheme::Oled => "⬛ OLED",
+            AppTheme::Light => "☀ Light",
+        }
+    }
+}
+
+fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
+    match theme {
+        AppTheme::Dark => apply_figma_theme(ctx),
+        AppTheme::Oled => {
+            let mut visuals = egui::Visuals::dark();
+            visuals.panel_fill = egui::Color32::BLACK;
+            visuals.window_fill = egui::Color32::from_rgb(8, 8, 12);
+            visuals.extreme_bg_color = egui::Color32::from_rgb(14, 14, 20);
+            visuals.faint_bg_color = egui::Color32::from_rgb(18, 18, 26);
+            visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(14, 14, 20);
+            visuals.widgets.inactive.rounding = egui::Rounding::same(8.0);
+            ctx.set_visuals(visuals);
+        }
+        AppTheme::Light => {
+            let mut visuals = egui::Visuals::light();
+            visuals.widgets.inactive.rounding = egui::Rounding::same(8.0);
+            visuals.widgets.hovered.rounding = egui::Rounding::same(8.0);
+            visuals.widgets.active.rounding = egui::Rounding::same(8.0);
+            ctx.set_visuals(visuals);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CategoryFilter {
     All,
     Downloading,
@@ -104,6 +152,7 @@ pub struct RustIdmApp {
     cached_mobile_url: String,
     lang: Lang,
     fonts_loaded: bool,
+    theme: AppTheme,
 
     // Add URL modal state
     show_add_modal: bool,
@@ -185,6 +234,7 @@ impl RustIdmApp {
             cached_mobile_url: rust_idm::server::mobile_remote_url(),
             lang: load_saved_lang(),
             fonts_loaded: false,
+            theme: AppTheme::Dark,
             show_add_modal: false,
             new_url: String::new(),
             new_filename: String::new(),
@@ -310,6 +360,22 @@ impl eframe::App for RustIdmApp {
                 ctx.request_repaint_after(Duration::from_millis(250));
             } else if self.clipboard_monitor {
                 ctx.request_repaint_after(Duration::from_millis(2500));
+            }
+        }
+
+        // Drag & Drop support: drop .torrent files directly onto the window
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        for path in dropped {
+            let p_str = path.to_string_lossy().to_string();
+            if is_torrent_source(&p_str) {
+                self.manager
+                    .add_torrent(p_str, self.new_save_dir.clone(), None);
             }
         }
 
@@ -534,6 +600,15 @@ impl eframe::App for RustIdmApp {
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(self.theme.label())
+                            .on_hover_text("Switch theme (Dark / OLED / Light)")
+                            .clicked()
+                        {
+                            self.theme = self.theme.next();
+                            apply_theme(ctx, self.theme);
+                        }
+                        ui.add_space(4.0);
                         egui::ComboBox::from_id_salt("lang_selector")
                             .width(96.0)
                             .selected_text(format!("🌐 {}", self.lang.code().to_uppercase()))
@@ -717,6 +792,19 @@ impl eframe::App for RustIdmApp {
                         {
                             self.confirm_before_download
                                 .store(confirm_on, Ordering::Relaxed);
+                        }
+                        let mut shutdown_on = self
+                            .manager
+                            .shutdown_when_done
+                            .load(Ordering::Relaxed);
+                        if ui
+                            .checkbox(&mut shutdown_on, "Shutdown When Done")
+                            .on_hover_text("Shuts down PC (60s grace) when all downloads complete")
+                            .changed()
+                        {
+                            self.manager
+                                .shutdown_when_done
+                                .store(shutdown_on, Ordering::Relaxed);
                         }
                         ui.add_space(4.0);
                         if ui

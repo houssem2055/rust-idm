@@ -1,0 +1,18 @@
+PackageIdentifier: RustIDM.Pro
+PackageVersion: 0.3.2
+PackageName: RustIDM Pro
+Publisher: RustIDM
+License: MIT
+ShortDescription: High-speed multi-threaded download manager & BitTorrent client in Rust
+PackageUrl: https://github.com/houssem2055/rust-idm
+Installers:
+  - Architecture: x64
+    InstallerType: wix
+    InstallerUrl: https://github.com/houssem2055/rust-idm/releases/download/v0.3.2/rust-idm-windows-x64.msi
+    InstallerSha256: REPLACE_WITH_X64_SHA256
+  - Architecture: arm64
+    InstallerType: wix
+    InstallerUrl: https://github.com/houssem2055/rust-idm/releases/download/v0.3.2/rust-idm-windows-arm64.msi
+    InstallerSha256: REPLACE_WITH_ARM64_SHA256
+ManifestType: singleton
+ManifestVersion: 1.6.0

@@ -13,7 +13,7 @@ use reqwest::Client;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
@@ -90,6 +90,8 @@ pub struct DownloadManager {
     state_path: PathBuf,
     pub speed_limit_kbps: Arc<AtomicU64>,
     pub notifications_enabled: Arc<AtomicBool>,
+    pub shutdown_when_done: Arc<AtomicBool>,
+    pub max_concurrent: Arc<AtomicUsize>,
     rate_limiter: Arc<RateLimiter>,
 }
 
@@ -139,6 +141,8 @@ impl DownloadManager {
             state_path,
             speed_limit_kbps,
             notifications_enabled: Arc::new(AtomicBool::new(true)),
+            shutdown_when_done: Arc::new(AtomicBool::new(false)),
+            max_concurrent: Arc::new(AtomicUsize::new(0)),
             rate_limiter,
         }
     }
@@ -681,14 +685,21 @@ impl DownloadManager {
         let url_c = url.clone();
         let dir_c = save_dir.clone();
         let candidates_owned: Vec<String> = candidates.iter().map(|s| s.to_string()).collect();
+        let mgr_c = self.clone();
+        let id_c = id.clone();
 
         let result = tokio::task::spawn_blocking(move || -> Result<()> {
+            use std::io::{BufRead, BufReader};
+            use std::process::Stdio;
+
             for tool in &candidates_owned {
                 let mut cmd = std::process::Command::new(tool);
                 if tool == "yt-dlp" {
+                    cmd.args(["--newline", "--progress", "--no-color"]);
                     cmd.args(format.ytdlp_args());
                     let tmpl = dir_c.join("%(title)s.%(ext)s");
                     cmd.args(["-o", &tmpl.to_string_lossy(), &url_c]);
+                    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
                 } else if tool == "megadl" {
                     cmd.args(["--path", &dir_c.to_string_lossy(), &url_c]);
                 } else {
@@ -700,18 +711,79 @@ impl DownloadManager {
                     use std::os::windows::process::CommandExt;
                     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
                 }
-                match cmd.output() {
-                    Ok(out) if out.status.success() => return Ok(()),
-                    Ok(out) => {
-                        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                        return Err(anyhow!(
-                            "{tool} exited with {}: {}",
-                            out.status,
-                            if stderr.is_empty() { "unknown error" } else { &stderr }
-                        ));
+
+                if tool == "yt-dlp" {
+                    match cmd.spawn() {
+                        Ok(mut child) => {
+                            if let Some(stdout) = child.stdout.take() {
+                                let reader = BufReader::new(stdout);
+                                for line in reader.lines().map_while(Result::ok) {
+                                    if let Some((pct, total_opt, speed_opt, eta_opt)) =
+                                        parse_ytdlp_progress(&line)
+                                    {
+                                        if let Ok(mut guard) = mgr_c.items.try_write() {
+                                            if let Some(it) =
+                                                guard.iter_mut().find(|i| i.id == id_c)
+                                            {
+                                                if let Some(tot) = total_opt {
+                                                    it.total_size = Some(tot);
+                                                    let dl = ((pct as f64 / 100.0) * tot as f64)
+                                                        as u64;
+                                                    it.segments = vec![SegmentState {
+                                                        id: 0,
+                                                        start: 0,
+                                                        end: tot.saturating_sub(1),
+                                                        downloaded: dl,
+                                                        done: pct >= 100.0,
+                                                    }];
+                                                }
+                                                if let Some(spd) = speed_opt {
+                                                    it.speed_bps = spd;
+                                                }
+                                                if eta_opt.is_some() {
+                                                    it.eta_seconds = eta_opt;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            let status = child.wait().map_err(|e| anyhow!("yt-dlp wait error: {e}"))?;
+                            if status.success() {
+                                return Ok(());
+                            }
+                            let mut err_txt = String::new();
+                            if let Some(mut stderr) = child.stderr.take() {
+                                use std::io::Read;
+                                let _ = stderr.read_to_string(&mut err_txt);
+                            }
+                            return Err(anyhow!(
+                                "yt-dlp exited with {}: {}",
+                                status,
+                                if err_txt.trim().is_empty() {
+                                    "unknown error"
+                                } else {
+                                    err_txt.trim()
+                                }
+                            ));
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(anyhow!("yt-dlp failed to start: {e}")),
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                    Err(e) => return Err(anyhow!("{tool} failed to start: {e}")),
+                } else {
+                    match cmd.output() {
+                        Ok(out) if out.status.success() => return Ok(()),
+                        Ok(out) => {
+                            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                            return Err(anyhow!(
+                                "{tool} exited with {}: {}",
+                                out.status,
+                                if stderr.is_empty() { "unknown error" } else { &stderr }
+                            ));
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(anyhow!("{tool} failed to start: {e}")),
+                    }
                 }
             }
             Err(anyhow!("{install_hint}"))
@@ -725,13 +797,24 @@ impl DownloadManager {
                 if let Some(it) = guard.iter_mut().find(|i| i.id == id) {
                     it.status = DownloadStatus::Completed;
                     it.completed_at = Some(Utc::now());
+                    it.speed_bps = 0.0;
                     it.eta_seconds = Some(0);
+                    if let Some(tot) = it.total_size {
+                        it.segments = vec![SegmentState {
+                            id: 0,
+                            start: 0,
+                            end: tot.saturating_sub(1),
+                            downloaded: tot,
+                            done: true,
+                        }];
+                    }
                 }
                 drop(guard);
                 self.save_state().await;
                 if self.notifications_enabled.load(Ordering::Relaxed) {
                     notify::send_notification(&format!("{label} Completed"), &display_name);
                 }
+                self.maybe_shutdown_when_done().await;
                 Ok(())
             }
             Err(e) => {
@@ -1230,9 +1313,41 @@ impl DownloadManager {
                     notify::send_notification("Download Completed", &name);
                 }
             }
+            self.maybe_shutdown_when_done().await;
         }
 
         self.save_state().await;
+    }
+
+    pub async fn maybe_shutdown_when_done(&self) {
+        if !self.shutdown_when_done.load(Ordering::Relaxed) {
+            return;
+        }
+        let still_active = {
+            let guard = self.items.read().await;
+            guard
+                .iter()
+                .any(|i| matches!(i.status, DownloadStatus::Downloading | DownloadStatus::Queued))
+        };
+        if !still_active {
+            self.shutdown_when_done.store(false, Ordering::Relaxed);
+            notify::send_notification(
+                "All Downloads Completed",
+                "Shutting down computer in 60 seconds (run 'shutdown /a' to cancel).",
+            );
+            #[cfg(windows)]
+            {
+                let _ = std::process::Command::new("shutdown")
+                    .args(["/s", "/t", "60"])
+                    .spawn();
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = std::process::Command::new("shutdown")
+                    .args(["-h", "+1"])
+                    .spawn();
+            }
+        }
     }
 
     async fn finish_with_error(&self, id: &str, msg: String) {
@@ -1361,6 +1476,62 @@ async fn download_segment(
             }
         }
     }
+}
+
+/// Parses a `yt-dlp --newline --progress` line like:
+/// `[download]  42.3% of  120.50MiB at   4.21MiB/s ETA 00:18`
+pub fn parse_ytdlp_progress(line: &str) -> Option<(f32, Option<u64>, Option<f64>, Option<u64>)> {
+    let rest = line.trim().strip_prefix("[download]")?.trim();
+    let pct_pos = rest.find('%')?;
+    let pct_str = rest[..pct_pos].trim().split_whitespace().last()?;
+    let pct = pct_str.parse::<f32>().ok()?.clamp(0.0, 100.0);
+
+    let parse_size_token = |tok: &str| -> Option<u64> {
+        let t = tok.trim().trim_start_matches('~');
+        let split_idx = t
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(t.len());
+        let num = t[..split_idx].parse::<f64>().ok()?;
+        let unit = t[split_idx..].trim().to_ascii_lowercase();
+        let mult = match unit.as_str() {
+            "b" | "" => 1.0,
+            "kib" | "kb" => 1024.0,
+            "mib" | "mb" => 1024.0 * 1024.0,
+            "gib" | "gb" => 1024.0 * 1024.0 * 1024.0,
+            "tib" | "tb" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+            _ => return None,
+        };
+        Some((num * mult) as u64)
+    };
+
+    let total_opt = rest
+        .split(" of ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(parse_size_token);
+
+    let speed_opt = rest
+        .split(" at ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.strip_suffix("/s"))
+        .and_then(parse_size_token)
+        .map(|b| b as f64);
+
+    let eta_opt = rest
+        .split(" ETA ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|t| {
+            let parts: Vec<u64> = t.split(':').filter_map(|p| p.parse::<u64>().ok()).collect();
+            match parts.as_slice() {
+                [m, s] => Some(m * 60 + s),
+                [h, m, s] => Some(h * 3600 + m * 60 + s),
+                _ => None,
+            }
+        });
+
+    Some((pct, total_opt, speed_opt, eta_opt))
 }
 
 fn write_all_at(file: &File, mut buf: &[u8], mut offset: u64) -> Result<()> {
@@ -1609,5 +1780,16 @@ mod tests {
         assert!(MediaFormat::FlacAudio.ytdlp_args().contains(&"flac"));
         assert!(MediaFormat::WavAudio.ytdlp_args().contains(&"wav"));
         assert!(MediaFormat::OpusAudio.ytdlp_args().contains(&"opus"));
+    }
+
+    #[test]
+    fn test_parse_ytdlp_progress() {
+        let line = "[download]  42.3% of  100.00MiB at   4.00MiB/s ETA 00:18";
+        let (pct, tot, spd, eta) = parse_ytdlp_progress(line).unwrap();
+        assert!((pct - 42.3).abs() < 0.01);
+        assert_eq!(tot, Some(100 * 1024 * 1024));
+        assert_eq!(spd, Some((4 * 1024 * 1024) as f64));
+        assert_eq!(eta, Some(18));
+        assert!(parse_ytdlp_progress("some random log line").is_none());
     }
 }

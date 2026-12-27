@@ -785,27 +785,6 @@ impl eframe::App for RustIdmApp {
                         }
                     }
 
-                    ui.add_space(6.0);
-                    let online = self.server_online.load(Ordering::Relaxed);
-                    let enabled = self.auto_capture_enabled.load(Ordering::Relaxed);
-                    let (pill_text, pill_color) = if !online {
-                        (format!("○ Capture Port {LISTEN_PORT} Busy"), STATUS_ERROR)
-                    } else if enabled {
-                        (format!("● ON · {LISTEN_PORT}"), STATUS_SUCCESS)
-                    } else {
-                        (format!("⏸ Paused · {LISTEN_PORT}"), STATUS_WARNING)
-                    };
-
-                    let pill_btn = egui::Button::new(
-                        egui::RichText::new(pill_text).size(12.0).strong().color(pill_color),
-                    )
-                    .fill(BG_SURFACE)
-                    .stroke(egui::Stroke::new(1.0_f32, pill_color))
-                    .rounding(999.0);
-                    if ui.add_sized([220.0, 30.0], pill_btn).clicked() && online {
-                        self.auto_capture_enabled.store(!enabled, Ordering::Relaxed);
-                    }
-
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .button(self.theme.label())
@@ -866,6 +845,25 @@ impl eframe::App for RustIdmApp {
                                     }
                                 }
                             });
+                        ui.add_space(6.0);
+                        let online = self.server_online.load(Ordering::Relaxed);
+                        let enabled = self.auto_capture_enabled.load(Ordering::Relaxed);
+                        let (pill_text, pill_color) = if !online {
+                            (format!("○ {LISTEN_PORT}"), STATUS_ERROR)
+                        } else if enabled {
+                            (format!("● ON · {LISTEN_PORT}"), STATUS_SUCCESS)
+                        } else {
+                            (format!("⏸ {LISTEN_PORT}"), STATUS_WARNING)
+                        };
+                        let pill_btn = egui::Button::new(
+                            egui::RichText::new(pill_text).size(11.5).strong().color(pill_color),
+                        )
+                        .fill(BG_SURFACE)
+                        .stroke(egui::Stroke::new(1.0_f32, pill_color))
+                        .rounding(999.0);
+                        if ui.add_sized([96.0, 26.0], pill_btn).clicked() && online {
+                            self.auto_capture_enabled.store(!enabled, Ordering::Relaxed);
+                        }
                     });
                 });
             });

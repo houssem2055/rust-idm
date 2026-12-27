@@ -1114,11 +1114,11 @@ impl eframe::App for RustIdmApp {
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.set_width(480.0);
-                    ui.label("Download URL (HTTP / HTTPS / Magnet / .torrent):");
+                    ui.label("URL (HTTP / Magnet / .torrent / MEGA / Drive / YouTube / TikTok...):");
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.new_url)
-                                .hint_text("https://... or magnet:?xt=urn:btih:... or .torrent")
+                                .hint_text("https://..., magnet:?..., mega.nz/..., youtube.com/...")
                                 .desired_width(350.0),
                         );
                         if ui.button("Browse .torrent").clicked() {
@@ -1396,11 +1396,18 @@ fn is_downloadable_url(s: &str) -> bool {
     if is_torrent_source(s) {
         return true;
     }
+    if rust_idm::resolvers::is_mega_url(s) || rust_idm::resolvers::is_video_url(s) {
+        return true;
+    }
     if !s.starts_with("http://") && !s.starts_with("https://") {
         return false;
     }
     let lower = s.split('?').next().unwrap_or(s).to_lowercase();
     DOWNLOADABLE_EXTS.iter().any(|ext| lower.ends_with(ext))
+        || lower.contains("drive.google.com/file/")
+        || lower.contains("mediafire.com/file/")
+        || lower.contains("dropbox.com/")
+        || lower.contains("1drv.ms/")
 }
 
 fn extension_folder_path() -> PathBuf {

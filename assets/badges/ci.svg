@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="166" height="28" viewBox="0 0 166 28">
+  <rect width="76" height="28" rx="4" fill="#1A1F2E"/>
+  <rect x="72" width="94" height="28" rx="4" fill="#10B981"/>
+  <rect x="72" width="6" height="28" fill="#10B981"/>
+  <text x="37" y="18.5" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" fill="#E2E8F0">CI BUILD</text>
+  <text x="119" y="18.5" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">WIN | MAC | ARM</text>
+</svg>

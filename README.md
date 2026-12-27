@@ -4,10 +4,10 @@
 
 <br />
 
-[![Release](https://img.shields.io/github/v/release/houssem2055/rust-idm?style=for-the-badge&color=3B82F6&label=Release)](https://github.com/houssem2055/rust-idm/releases)
-[![Build & Test](https://img.shields.io/github/actions/workflow/status/houssem2055/rust-idm/ci.yml?branch=main&style=for-the-badge&label=CI%20Build)](https://github.com/houssem2055/rust-idm/actions)
-[![License: MIT](https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge)](LICENSE)
-[![Built with Rust](https://img.shields.io/badge/Rust-1.101%2B-F97316?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+<a href="https://github.com/houssem2055/rust-idm/releases"><img src="assets/badges/release.svg" alt="Release v0.2.0" height="28" /></a>
+<a href="https://github.com/houssem2055/rust-idm/actions"><img src="assets/badges/ci.svg" alt="CI Build Win Mac ARM" height="28" /></a>
+<a href="LICENSE"><img src="assets/badges/license.svg" alt="License MIT" height="28" /></a>
+<a href="https://www.rust-lang.org/"><img src="assets/badges/rust.svg" alt="Rust 1.101+" height="28" /></a>
 
 <br />
 

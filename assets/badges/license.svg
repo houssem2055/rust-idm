@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="114" height="28" viewBox="0 0 114 28">
+  <rect width="68" height="28" rx="4" fill="#1A1F2E"/>
+  <rect x="64" width="50" height="28" rx="4" fill="#0EA5E9"/>
+  <rect x="64" width="6" height="28" fill="#0EA5E9"/>
+  <text x="33" y="18.5" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" fill="#E2E8F0">LICENSE</text>
+  <text x="89" y="18.5" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">MIT</text>
+</svg>

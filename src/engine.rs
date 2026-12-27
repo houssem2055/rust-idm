@@ -1021,7 +1021,21 @@ impl DownloadManager {
                 let tool_path = resolvers::find_tool_path(tool);
                 let mut cmd = std::process::Command::new(&tool_path);
                 if tool == "yt-dlp" {
-                    cmd.args(["--newline", "--progress", "--no-color"]);
+                    cmd.args([
+                        "--newline",
+                        "--progress",
+                        "--no-color",
+                        "--concurrent-fragments",
+                        "16",
+                        "--http-chunk-size",
+                        "10M",
+                        "--buffer-size",
+                        "16K",
+                        "--retries",
+                        "10",
+                        "--fragment-retries",
+                        "10",
+                    ]);
                     let ffmpeg_path = resolvers::find_tool_path("ffmpeg");
                     if ffmpeg_path.exists() {
                         if let Some(ff_dir) = ffmpeg_path.parent() {

@@ -3,5 +3,5 @@
   <rect x="64" width="72" height="28" rx="4" fill="#3B82F6"/>
   <rect x="64" width="6" height="28" fill="#3B82F6"/>
   <text x="33" y="18.5" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" fill="#E2E8F0">RELEASE</text>
-  <text x="100" y="18.5" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">v0.20.0</text>
+  <text x="100" y="18.5" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">v0.20.1</text>
 </svg>

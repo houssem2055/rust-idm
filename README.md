@@ -70,12 +70,14 @@ Multi-segment HTTP/HTTPS acceleration • Native BitTorrent (`magnet:` & `.torre
 
 ## 🚀 Background Resource Benchmark (Deep Sleep)
 
-Measured on Windows with `rust-idm.exe --background`:
+Measured on Windows (`rust-idm.exe` — **`9.8 MB`** release binary, **`17` threads**):
 
-| Metric | Before Fix | After Idle Skip | After **Deep Sleep** | Improvement |
+| Metric | Before Fix | After **Deep Sleep** | After **v0.3.2 Tuning** | Improvement |
 | :--- | :---: | :---: | :---: | :---: |
-| **CPU (1 core)** | `102%` (OpenGL spin) | `2.6%` | **`~1.2%`** (`~0.1%` total) | **~85× lower** |
-| **RAM (Working Set)** | `90 MB` | `83.1 MB` | **`18.8 MB`** | **~4.8× lower** |
+| **Background CPU (1 core)** | `102%` (OpenGL spin) | `1.17%` | **`0.62%–0.94%`** (`<0.1%` total) | **~110–164× lower** |
+| **Background RAM (Working Set)** | `90 MB` | `18.8 MB` | **`18.8–21.8 MB`** | **~4.5× lower** |
+| **GUI Idle CPU (1 core)** | — | `1.04%` | **`0%`** | **Zero idle spin** |
+| **GUI Private Memory (GPU/GL)** | — | `98.2 MB` | **`90.5 MB`** | **`-7.7 MB` saved** |
 | **Torrent Engine RAM** | — | — | **`0 MB` until used** | Lazy init |
 
 ---

@@ -133,7 +133,8 @@ fn main() -> eframe::Result<()> {
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(1)
+        .max_blocking_threads(4)
         .enable_all()
         .build()
         .expect("Failed to create Tokio runtime");
@@ -180,6 +181,9 @@ fn main() -> eframe::Result<()> {
     };
 
     let native_options = eframe::NativeOptions {
+        multisampling: 0,
+        depth_buffer: 0,
+        stencil_buffer: 0,
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1120.0, 730.0])
             .with_min_inner_size([800.0, 540.0])

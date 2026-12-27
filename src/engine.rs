@@ -102,8 +102,10 @@ impl DownloadManager {
         let state_path = state_dir.join("downloads_state.json");
 
         let client = Client::builder()
-            .user_agent("RustIDM/0.1 (Multi-Segment Download Manager)")
+            .user_agent("RustIDM/0.3 (Multi-Segment Download Manager)")
             .connect_timeout(Duration::from_secs(20))
+            .pool_max_idle_per_host(2)
+            .pool_idle_timeout(Duration::from_secs(15))
             .build()
             .unwrap_or_else(|_| Client::new());
 

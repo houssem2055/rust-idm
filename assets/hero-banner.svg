@@ -10,12 +10,12 @@
       <stop offset="50%" stop-color="#22D3EE"/>
       <stop offset="100%" stop-color="#8B5CF6"/>
     </linearGradient>
-    <radialGradient id="glow1" cx="20%" cy="30%" r="45%">
-      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.22"/>
+    <radialGradient id="glow1" cx="18%" cy="30%" r="45%">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.24"/>
       <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glow2" cx="85%" cy="75%" r="45%">
-      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.22"/>
+    <radialGradient id="glow2" cx="84%" cy="74%" r="45%">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.24"/>
       <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0"/>
     </radialGradient>
   </defs>
@@ -24,48 +24,43 @@
   <rect width="1200" height="380" rx="24" fill="url(#glow1)"/>
   <rect width="1200" height="380" rx="24" fill="url(#glow2)"/>
   <rect x="2" y="2" width="1196" height="376" rx="22" fill="none" stroke="#303850" stroke-width="2"/>
-
-  <!-- Subtle top accent bar -->
-  <rect x="40" y="0" width="1120" height="4" rx="2" fill="url(#accent)"/>
+  <rect x="48" y="0" width="1104" height="4" rx="2" fill="url(#accent)"/>
 
   <!-- Logo -->
-  <g transform="translate(88, 118)">
+  <g transform="translate(82, 122)">
     <rect x="0" y="0" width="136" height="136" rx="30" fill="#121624" stroke="#3B82F6" stroke-width="6"/>
     <line x1="68" y1="28" x2="68" y2="82" stroke="#22D3EE" stroke-width="11" stroke-linecap="round"/>
     <polyline points="42,60 68,86 94,60" fill="none" stroke="#3B82F6" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
     <line x1="36" y1="106" x2="100" y2="106" stroke="#10B981" stroke-width="10" stroke-linecap="round"/>
   </g>
 
-  <!-- Title -->
-  <text x="268" y="160" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="68" font-weight="800" fill="#F1F5F9" letter-spacing="-1">
-    RustIDM <tspan fill="url(#accent)">Pro</tspan>
-  </text>
+  <!-- Title & Subtitle -->
+  <text x="260" y="156" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="68" font-weight="800" fill="#F1F5F9" letter-spacing="-1">RustIDM <tspan fill="#22D3EE">Pro</tspan></text>
+  <text x="262" y="204" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="22" font-weight="400" fill="#94A3B8">Open-Source Multi-Threaded Download Manager &amp; BitTorrent Client in Rust</text>
 
-  <!-- Subtitle -->
-  <text x="270" y="208" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="24" font-weight="400" fill="#94A3B8">
-    Open-Source Multi-Threaded Download Manager &amp; BitTorrent Client in Rust
-  </text>
+  <!-- Feature Pills (no emoji, pure vector dots + crisp spacing) -->
+  <g transform="translate(260, 238)" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="14" font-weight="600">
+    <rect x="0" y="0" width="142" height="36" rx="18" fill="#1A1F2E" stroke="#3B82F6" stroke-width="1.5"/>
+    <circle cx="20" cy="18" r="4.5" fill="#60A5FA"/>
+    <text x="79" y="23" text-anchor="middle" fill="#E2E8F0">16 Threads</text>
 
-  <!-- Feature Pills -->
-  <g transform="translate(268, 240)" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="600">
-    <rect x="0" y="0" width="150" height="36" rx="18" fill="#1A1F2E" stroke="#3B82F6" stroke-width="1.5"/>
-    <text x="75" y="23" text-anchor="middle" fill="#60A5FA">⚡ 16 Threads</text>
+    <rect x="156" y="0" width="142" height="36" rx="18" fill="#1A1F2E" stroke="#8B5CF6" stroke-width="1.5"/>
+    <circle cx="176" cy="18" r="4.5" fill="#A78BFA"/>
+    <text x="235" y="23" text-anchor="middle" fill="#E2E8F0">BitTorrent</text>
 
-    <rect x="164" y="0" width="150" height="36" rx="18" fill="#1A1F2E" stroke="#8B5CF6" stroke-width="1.5"/>
-    <text x="239" y="23" text-anchor="middle" fill="#A78BFA">🧲 BitTorrent</text>
+    <rect x="312" y="0" width="150" height="36" rx="18" fill="#1A1F2E" stroke="#22D3EE" stroke-width="1.5"/>
+    <circle cx="332" cy="18" r="4.5" fill="#22D3EE"/>
+    <text x="395" y="23" text-anchor="middle" fill="#E2E8F0">Mobile PWA</text>
 
-    <rect x="328" y="0" width="156" height="36" rx="18" fill="#1A1F2E" stroke="#22D3EE" stroke-width="1.5"/>
-    <text x="406" y="23" text-anchor="middle" fill="#22D3EE">📱 Mobile PWA</text>
+    <rect x="476" y="0" width="176" height="36" rx="18" fill="#1A1F2E" stroke="#10B981" stroke-width="1.5"/>
+    <circle cx="496" cy="18" r="4.5" fill="#34D399"/>
+    <text x="572" y="23" text-anchor="middle" fill="#E2E8F0">19 MB Deep Sleep</text>
 
-    <rect x="498" y="0" width="174" height="36" rx="18" fill="#1A1F2E" stroke="#10B981" stroke-width="1.5"/>
-    <text x="585" y="23" text-anchor="middle" fill="#34D399">🌙 ~19 MB Sleep</text>
-
-    <rect x="686" y="0" width="156" height="36" rx="18" fill="#1A1F2E" stroke="#F59E0B" stroke-width="1.5"/>
-    <text x="764" y="23" text-anchor="middle" fill="#FBBF24">🤖 CLI + MCP</text>
+    <rect x="666" y="0" width="144" height="36" rx="18" fill="#1A1F2E" stroke="#F59E0B" stroke-width="1.5"/>
+    <circle cx="686" cy="18" r="4.5" fill="#FBBF24"/>
+    <text x="746" y="23" text-anchor="middle" fill="#E2E8F0">CLI + MCP</text>
   </g>
 
-  <!-- Bottom platform line -->
-  <text x="270" y="324" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" fill="#64748B">
-    Windows x64  •  Windows ARM64  •  macOS Apple Silicon (M1–M4)  •  macOS Intel  •  MIT License  •  v0.2.0
-  </text>
+  <!-- Platform Footer -->
+  <text x="262" y="320" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="14" fill="#64748B">Windows x64  |  Windows ARM64  |  macOS Apple Silicon (M1-M4)  |  macOS Intel  |  MIT License  |  v0.2.0</text>
 </svg>

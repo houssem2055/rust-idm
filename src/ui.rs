@@ -1025,10 +1025,12 @@ impl eframe::App for RustIdmApp {
                         } else {
                             "Run on Startup"
                         };
-                        if ui
-                            .checkbox(&mut self.run_on_startup, startup_label)
-                            .changed()
-                        {
+                        if toggle_row(
+                            ui,
+                            startup_label,
+                            "Launch silently in background Deep Sleep mode",
+                            &mut self.run_on_startup,
+                        ) {
                             match set_startup_enabled(self.run_on_startup) {
                                 Ok(()) => {
                                     self.protocol_status = Some(if self.run_on_startup {
@@ -1043,26 +1045,40 @@ impl eframe::App for RustIdmApp {
                                 }
                             }
                         }
-                        ui.checkbox(&mut self.minimize_to_tray, tr(lang, "keep_tray"));
-                        ui.checkbox(&mut self.clipboard_monitor, tr(lang, "clipboard_mon"));
+                        toggle_row(
+                            ui,
+                            &tr(lang, "keep_tray"),
+                            "Minimize to system tray instead of exiting",
+                            &mut self.minimize_to_tray,
+                        );
+                        toggle_row(
+                            ui,
+                            &tr(lang, "clipboard_mon"),
+                            "Detect copied download & video URLs automatically",
+                            &mut self.clipboard_monitor,
+                        );
                         let mut notif_on = self
                             .manager
                             .notifications_enabled
                             .load(Ordering::Relaxed);
-                        if ui
-                            .checkbox(&mut notif_on, tr(lang, "notifications"))
-                            .changed()
-                        {
+                        if toggle_row(
+                            ui,
+                            &tr(lang, "notifications"),
+                            "Show native toast alerts when downloads finish",
+                            &mut notif_on,
+                        ) {
                             self.manager
                                 .notifications_enabled
                                 .store(notif_on, Ordering::Relaxed);
                         }
                         let mut confirm_on =
                             self.confirm_before_download.load(Ordering::Relaxed);
-                        if ui
-                            .checkbox(&mut confirm_on, tr(lang, "confirm_dl"))
-                            .changed()
-                        {
+                        if toggle_row(
+                            ui,
+                            &tr(lang, "confirm_dl"),
+                            "Show confirmation dialog before starting captured URLs",
+                            &mut confirm_on,
+                        ) {
                             self.confirm_before_download
                                 .store(confirm_on, Ordering::Relaxed);
                         }
@@ -1070,11 +1086,12 @@ impl eframe::App for RustIdmApp {
                             .manager
                             .auto_categorize
                             .load(Ordering::Relaxed);
-                        if ui
-                            .checkbox(&mut auto_cat, "Auto-Sort Folders")
-                            .on_hover_text("Automatically save into Videos/, Music/, Programs/, Compressed/, Documents/")
-                            .changed()
-                        {
+                        if toggle_row(
+                            ui,
+                            "Auto-Sort Folders",
+                            "Save into Videos/, Music/, Programs/, Archives/",
+                            &mut auto_cat,
+                        ) {
                             self.manager
                                 .auto_categorize
                                 .store(auto_cat, Ordering::Relaxed);
@@ -1083,11 +1100,12 @@ impl eframe::App for RustIdmApp {
                             .manager
                             .auto_extract_zip
                             .load(Ordering::Relaxed);
-                        if ui
-                            .checkbox(&mut auto_zip, "Auto-Extract .zip")
-                            .on_hover_text("Automatically extract completed .zip archives")
-                            .changed()
-                        {
+                        if toggle_row(
+                            ui,
+                            "Auto-Extract .zip",
+                            "Automatically extract completed .zip archives",
+                            &mut auto_zip,
+                        ) {
                             self.manager
                                 .auto_extract_zip
                                 .store(auto_zip, Ordering::Relaxed);
@@ -1096,11 +1114,12 @@ impl eframe::App for RustIdmApp {
                             .manager
                             .embed_metadata
                             .load(Ordering::Relaxed);
-                        if ui
-                            .checkbox(&mut embed_meta, "Embed Video Thumb/Meta")
-                            .on_hover_text("Embed thumbnail, metadata & chapters via yt-dlp")
-                            .changed()
-                        {
+                        if toggle_row(
+                            ui,
+                            "Embed Video Metadata & Thumbnail",
+                            "Pass --embed-thumbnail --embed-metadata to yt-dlp",
+                            &mut embed_meta,
+                        ) {
                             self.manager
                                 .embed_metadata
                                 .store(embed_meta, Ordering::Relaxed);
@@ -1109,11 +1128,12 @@ impl eframe::App for RustIdmApp {
                             .manager
                             .shutdown_when_done
                             .load(Ordering::Relaxed);
-                        if ui
-                            .checkbox(&mut shutdown_on, "Shutdown When Done")
-                            .on_hover_text("Shuts down PC (60s grace) when all downloads complete")
-                            .changed()
-                        {
+                        if toggle_row(
+                            ui,
+                            "Shutdown When Done",
+                            "Shut down PC (60s grace) once all downloads complete",
+                            &mut shutdown_on,
+                        ) {
                             self.manager
                                 .shutdown_when_done
                                 .store(shutdown_on, Ordering::Relaxed);
@@ -3504,6 +3524,59 @@ fn install_unicode_fallback_font(ctx: &egui::Context, include_heavy_cjk_indic: b
         }
         ctx.set_fonts(fonts);
     }
+}
+
+/// Draws a Figma v2 styled settings row with title, description, and sliding pill toggle switch.
+fn toggle_row(ui: &mut egui::Ui, title: &str, desc: &str, on: &mut bool) -> bool {
+    let mut changed = false;
+    egui::Frame::none()
+        .fill(BG_CARD)
+        .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .rounding(10.0)
+        .inner_margin(egui::Margin::symmetric(14.0, 9.0))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(title)
+                            .size(13.0)
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.label(
+                        egui::RichText::new(desc)
+                            .size(11.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                });
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        let desired_size = egui::vec2(36.0, 20.0);
+                        let (rect, resp) =
+                            ui.allocate_exact_size(desired_size, egui::Sense::click());
+                        if resp.clicked() {
+                            *on = !*on;
+                            changed = true;
+                        }
+                        let bg = if *on { ACCENT_PRIMARY } else { BG_SURFACE };
+                        ui.painter().rect_filled(rect, 10.0, bg);
+                        let knob_x = if *on {
+                            rect.right() - 10.0
+                        } else {
+                            rect.left() + 10.0
+                        };
+                        ui.painter().circle_filled(
+                            egui::pos2(knob_x, rect.center().y),
+                            7.0,
+                            egui::Color32::WHITE,
+                        );
+                    },
+                );
+            });
+        });
+    ui.add_space(6.0);
+    changed
 }
 
 fn trim_working_set() {

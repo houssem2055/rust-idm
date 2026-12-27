@@ -374,7 +374,8 @@ impl DownloadManager {
             }
             return format!("torrent_{}", Utc::now().format("%Y%m%d_%H%M%S"));
         }
-        let p = Path::new(trimmed);
+        let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+        let p = Path::new(base);
         if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
             if !stem.is_empty() {
                 return sanitize_filename(stem);
@@ -617,6 +618,135 @@ impl DownloadManager {
         });
     }
 
+    /// Returns true if the URL uses the `ftp://` or `ftps://` protocol.
+    pub fn is_ftp_url(url: &str) -> bool {
+        let lower = url.trim().to_ascii_lowercase();
+        lower.starts_with("ftp://") || lower.starts_with("ftps://")
+    }
+
+    async fn add_ftp_download_async(
+        &self,
+        url: String,
+        save_dir: PathBuf,
+        custom_filename: Option<String>,
+    ) -> Result<()> {
+        let filename = custom_filename
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                Url::parse(&url)
+                    .ok()
+                    .and_then(|u| {
+                        u.path_segments()
+                            .and_then(|s| s.last().map(|p| p.to_string()))
+                    })
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "ftp_download".to_string())
+            });
+        let filename = sanitize_filename(&filename);
+        let save_dir = if self.auto_categorize.load(Ordering::Relaxed) {
+            crate::categories::categorized_dir(&save_dir, &filename)
+        } else {
+            save_dir
+        };
+        let _ = std::fs::create_dir_all(&save_dir);
+        let dest = save_dir.join(&filename);
+        let id = Uuid::new_v4().to_string();
+
+        let item = DownloadItem {
+            id: id.clone(),
+            url: url.clone(),
+            filename: filename.clone(),
+            save_dir: save_dir.clone(),
+            total_size: None,
+            supports_ranges: true,
+            num_threads: 1,
+            segments: vec![SegmentState {
+                id: 0,
+                start: 0,
+                end: 0,
+                downloaded: 0,
+                done: false,
+            }],
+            status: DownloadStatus::Downloading,
+            created_at: Utc::now(),
+            completed_at: None,
+            kind: DownloadKind::Http,
+            downloaded_override: 0,
+            info_hash: None,
+            speed_bps: 0.0,
+            upload_speed_bps: 0.0,
+            peers: 0,
+            eta_seconds: None,
+        };
+        {
+            let mut guard = self.items.write().await;
+            guard.insert(0, item);
+        }
+        self.save_state().await;
+
+        let url_c = url.clone();
+        let dest_c = dest.clone();
+        let proxy_opt = self
+            .proxy_url
+            .lock()
+            .ok()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
+        let res = tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut cmd = std::process::Command::new("curl");
+            cmd.args(["-L", "-f", "-s", "-S", "--continue-at", "-"]);
+            if let Some(p) = proxy_opt {
+                cmd.args(["-x", &p]);
+            }
+            cmd.arg("-o").arg(&dest_c).arg(&url_c);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            let out = cmd.output().map_err(|e| anyhow!("curl not available: {e}"))?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(anyhow!(
+                    "FTP/FTPS download failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ))
+            }
+        })
+        .await
+        .map_err(|e| anyhow!("Task join error: {e}"))?;
+
+        let final_size = std::fs::metadata(&dest).ok().map(|m| m.len());
+        {
+            let mut guard = self.items.write().await;
+            if let Some(it) = guard.iter_mut().find(|i| i.id == id) {
+                match res {
+                    Ok(()) => {
+                        let sz = final_size.unwrap_or(0);
+                        it.total_size = final_size;
+                        it.segments = vec![SegmentState {
+                            id: 0,
+                            start: 0,
+                            end: sz.saturating_sub(1),
+                            downloaded: sz,
+                            done: true,
+                        }];
+                        it.status = DownloadStatus::Completed;
+                        it.completed_at = Some(Utc::now());
+                        it.speed_bps = 0.0;
+                    }
+                    Err(e) => {
+                        it.status = DownloadStatus::Error(e.to_string());
+                        it.speed_bps = 0.0;
+                    }
+                }
+            }
+        }
+        self.save_state().await;
+        Ok(())
+    }
+
     async fn add_download_async(
         &self,
         url: String,
@@ -626,6 +756,12 @@ impl DownloadManager {
         format: MediaFormat,
     ) -> Result<()> {
         let _ = std::fs::create_dir_all(&save_dir);
+
+        if Self::is_ftp_url(&url) {
+            return self
+                .add_ftp_download_async(url, save_dir, custom_filename)
+                .await;
+        }
 
         // Resolve share links (Google Drive, Dropbox, OneDrive, MediaFire, GitHub),
         // video sites (yt-dlp), and MEGA links.
@@ -2084,5 +2220,13 @@ mod tests {
         assert!(!DownloadManager::is_within_schedule(12, 23, 6));
         // Same start/end means always allowed
         assert!(DownloadManager::is_within_schedule(14, 0, 0));
+    }
+
+    #[test]
+    fn test_is_ftp_url() {
+        assert!(DownloadManager::is_ftp_url("ftp://ftp.example.com/file.iso"));
+        assert!(DownloadManager::is_ftp_url("FTPS://secure.example.com/a.zip"));
+        assert!(!DownloadManager::is_ftp_url("https://example.com/file.iso"));
+        assert!(!DownloadManager::is_ftp_url("magnet:?xt=urn:btih:abc"));
     }
 }

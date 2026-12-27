@@ -102,7 +102,7 @@ pub fn spawn_capture_server(
                 }
 
                 // Enforce optional PIN for non-loopback (LAN phone) API requests
-                let is_api = matches!(path.as_str(), "/list" | "/add" | "/pause" | "/resume" | "/remove");
+                let is_api = matches!(path.as_str(), "/list" | "/events" | "/add" | "/pause" | "/resume" | "/remove");
                 if is_api && !is_loopback {
                     let required_pin = pin_arc.lock().ok().and_then(|g| g.clone());
                     if let Some(expected) = required_pin.filter(|p| !p.trim().is_empty()) {
@@ -187,6 +187,36 @@ pub fn spawn_capture_server(
                     let body = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
                     let resp = http_response(200, "OK", &body);
                     let _ = socket.write_all(resp.as_bytes()).await;
+                    return;
+                }
+
+                // Real-time Server-Sent Events push stream (replaces polling for Mobile PWA)
+                if method == "GET" && path == "/events" {
+                    let hdr = "HTTP/1.1 200 OK\r\n\
+                               Content-Type: text/event-stream; charset=utf-8\r\n\
+                               Cache-Control: no-cache\r\n\
+                               Connection: keep-alive\r\n\
+                               Access-Control-Allow-Origin: *\r\n\
+                               Access-Control-Allow-Private-Network: true\r\n\r\n";
+                    if socket.write_all(hdr.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    let mut last_payload = String::new();
+                    loop {
+                        let items = mgr.items.read().await.clone();
+                        let payload =
+                            serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
+                        if payload != last_payload {
+                            let event = format!("data: {payload}\n\n");
+                            if socket.write_all(event.as_bytes()).await.is_err() {
+                                break;
+                            }
+                            last_payload = payload;
+                        } else if socket.write_all(b": keepalive\n\n").await.is_err() {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
                     return;
                 }
 

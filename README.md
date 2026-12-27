@@ -1,69 +1,141 @@
-# RustIDM Pro
+<div align="center">
 
-[![Build & Test](https://github.com/houssem2055/rust-idm/actions/workflows/ci.yml/badge.svg)](https://github.com/houssem2055/rust-idm/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform: Windows x64 / ARM64](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20ARM64-0078D6.svg)](https://github.com/houssem2055/rust-idm/releases)
-[![macOS Build](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-111827.svg)](https://github.com/houssem2055/rust-idm/actions/workflows/ci.yml)
-[![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
+<img src="assets/hero-banner.svg" alt="RustIDM Pro Banner" width="100%" />
 
-A high-speed, lightweight, **IDM-style multi-threaded download manager** written in **Rust** with a modern Figma-designed desktop UI, **BitTorrent support**, **Mobile PWA remote control**, background System Tray daemon, browser auto-capture extension (`v1.1.2`), CLI tool, and MCP server.
+<br />
 
----
+[![Release](https://img.shields.io/github/v/release/houssem2055/rust-idm?style=for-the-badge&color=3B82F6&label=Release)](https://github.com/houssem2055/rust-idm/releases)
+[![Build & Test](https://img.shields.io/github/actions/workflow/status/houssem2055/rust-idm/ci.yml?branch=main&style=for-the-badge&label=CI%20Build)](https://github.com/houssem2055/rust-idm/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge)](LICENSE)
+[![Built with Rust](https://img.shields.io/badge/Rust-1.101%2B-F97316?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 
-## Key Features
+<br />
 
-- **Multi-Segment Download Engine (`tokio` + `reqwest`)**
-  - Splits files into up to **16 parallel connections** using `HTTP Range` requests (with automatic fallback to single-stream when unsupported).
-  - Real-time per-segment progress visualization, smoothed download speed, and ETA.
-  - Persistent **Pause / Resume** across app restarts (`downloads_state.json` + `.rustidm.part`).
-  - Global bandwidth speed limiter (`Unlimited`, `512 KB/s`, `1 MB/s`, `5 MB/s`, `10 MB/s`).
-  - **Multi-select bulk actions** for managing multiple downloads at once.
-  - **Download confirmation dialog** and **desktop notifications** (`src/notify.rs`).
-- **BitTorrent Support (`librqbit`)**
-  - Integrated torrent downloading directly inside RustIDM Pro alongside HTTP/HTTPS downloads.
-- **Mobile PWA Remote Control (`src/mobile_ui.rs`)**
-  - Built-in responsive Progressive Web App served from the local daemon for monitoring and controlling downloads from your phone on the local network.
-- **Automatic Download Interception**
-  - **Local Capture Server (`127.0.0.1:45678`)** built into the app.
-  - **Browser Extension v1.1.2 (`browser-extension/`)** for Chrome, Edge, Brave, and Opera that intercepts browser downloads (`chrome.downloads.onCreated`) and routes them to RustIDM Pro.
-  - **Clipboard Monitor** for detecting copied direct download links.
-  - **`rustidm://` Windows Protocol** handler for launching downloads from anywhere.
-- **Background Daemon & Low Resource Usage**
-  - Runs silently in the **Windows System Tray** (`--background` flag) and supports **Run on Windows Startup**.
-  - **Single-instance guard** prevents duplicate app windows.
-  - Zero-idle-repaint architecture when minimized to tray.
-- **CLI & MCP Server Included**
-  - `rust-idm-cli` for terminal automation.
-  - `rust-idm-mcp` (JSON-RPC 2.0 over stdio) for AI agents and MCP clients.
+**A blazing-fast, open-source IDM alternative built in pure Rust.**  
+Multi-segment HTTP/HTTPS acceleration • Native BitTorrent (`magnet:` & `.torrent`) • Browser auto-capture • Mobile PWA remote • CLI & MCP server.
+
+<br />
+
+[Download Latest Release](https://github.com/houssem2055/rust-idm/releases) •
+[Features](#-features) •
+[Comparison](#-comparison) •
+[Architecture](#-architecture) •
+[Browser Extension](#-browser-extension-v112) •
+[Mobile PWA](#-mobile-pwa-remote) •
+[CLI & MCP](#-cli--mcp-server)
+
+</div>
 
 ---
 
-## Installation
+## ✨ Features
 
-### Option 1: Windows MSI Installer (Recommended)
-Download `RustIDM-Pro-0.1.0-x64.msi` from the [Releases](https://github.com/houssem2055/rust-idm/releases) page and run it, or install silently:
-
-```powershell
-msiexec /i RustIDM-Pro-0.1.0-x64.msi /qn
-```
-
-### Option 2: Browser Extension Setup
-1. Open `chrome://extensions` (or `edge://extensions`).
-2. Enable **Developer mode**.
-3. Click **Load unpacked** and select the `browser-extension/` folder (accessible directly via the **Extension Folder** button inside the app).
+| Category | What's Included |
+| :--- | :--- |
+| **Multi-Segment HTTP Engine** | Splits downloads into up to **16 parallel connections** via HTTP `Range` requests with automatic fallback, per-segment progress bars, smoothed speed, ETA, and global speed limiter (`512 KB/s` → `Unlimited`). |
+| **Native BitTorrent (`librqbit`)** | Lazy-loaded pure-Rust BitTorrent engine supporting **`magnet:?` links**, local **`.torrent` files**, and remote `.torrent` URLs with live **peers, ↓/↑ speeds, info hash, pause/resume**, and disk delete. |
+| **Browser Auto-Capture (`v1.1.2`)** | Manifest V3 extension for **Chrome, Edge, Brave & Opera** using `onDeterminingFilename` + pause-before-handoff, right-click **"Download with RustIDM Pro"** context menu, manual URL/magnet sender, and diagnostics popup. |
+| **Mobile PWA Remote** | Built-in responsive **Progressive Web App** served over your local Wi-Fi (`http://<PC_IP>:45678`). Install it on **Android** or **iPhone** to add links/magnets and pause/resume/delete downloads from your couch. |
+| **IDM-Style UX & Bulk Control** | **Multi-Select** (`Checkbox`, `Ctrl+Click`, `☑ All / ☐ None`) for bulk Resume/Pause/Delete, **Confirm Before Download** modal, **Desktop Toast Notifications**, Clipboard Monitor, and **`rustidm://`** protocol handler. |
+| **Deep Sleep & Efficiency** | **Single-Instance guard**, zero-repaint idle state, and Windows working-set trim drop background usage from `102% CPU` down to **`~1.2%` of 1 core & `~19 MB` RAM**. |
+| **Automation Ready** | Ships with **`rust-idm-cli`** for terminal/scripting and **`rust-idm-mcp`** (JSON-RPC 2.0 over stdio) for AI agents. |
+| **Cross-Platform** | Automated CI builds for **Windows x64**, **Windows ARM64**, **macOS Apple Silicon (M1–M4)**, and **macOS Intel**. |
 
 ---
 
-## CLI Usage (`rust-idm-cli`)
+## 📊 Comparison
 
+| Feature | **RustIDM Pro** | IDM (Classic) | Free Download Manager | aria2 (CLI) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Open Source (MIT)** | ✅ | ❌ | ❌ | ✅ |
+| **Price** | **Free Forever** | \$24.95+ | Free | Free |
+| **Multi-Segment HTTP (16x)** | ✅ | ✅ | ✅ | ✅ |
+| **Built-in BitTorrent (`magnet:` / `.torrent`)** | ✅ | ❌ | ✅ | ✅ |
+| **Browser Auto-Capture Extension** | ✅ | ✅ | ✅ | ⚠️ 3rd-party |
+| **Mobile PWA Remote (Wi-Fi)** | ✅ | ❌ | ❌ | ⚠️ 3rd-party |
+| **Confirm Before Download Dialog** | ✅ | ✅ | ✅ | ❌ |
+| **Multi-Select Bulk Actions** | ✅ | ✅ | ✅ | ❌ |
+| **Native Desktop Notifications** | ✅ | ✅ | ✅ | ❌ |
+| **Windows x64 + ARM64** | ✅ | ⚠️ x64 | ⚠️ x64 | ✅ |
+| **macOS Apple Silicon & Intel** | ✅ | ❌ | ✅ | ✅ |
+| **Built-in MCP Server for AI Agents** | ✅ | ❌ | ❌ | ❌ |
+| **Memory-Safe Rust Engine** | ✅ | ❌ C++ | ❌ C++ | ❌ C++ |
+
+---
+
+## 🚀 Background Resource Benchmark (Deep Sleep)
+
+Measured on Windows with `rust-idm.exe --background`:
+
+| Metric | Before Fix | After Idle Skip | After **Deep Sleep** | Improvement |
+| :--- | :---: | :---: | :---: | :---: |
+| **CPU (1 core)** | `102%` (OpenGL spin) | `2.6%` | **`~1.2%`** (`~0.1%` total) | **~85× lower** |
+| **RAM (Working Set)** | `90 MB` | `83.1 MB` | **`18.8 MB`** | **~4.8× lower** |
+| **Torrent Engine RAM** | — | — | **`0 MB` until used** | Lazy init |
+
+---
+
+## 🏗 Architecture
+
+<div align="center">
+  <img src="assets/architecture.svg" alt="RustIDM Pro Architecture" width="100%" />
+</div>
+
+---
+
+## ⬇️ Download & Installation
+
+Grab the latest pre-built package for your platform from [**GitHub Releases**](https://github.com/houssem2055/rust-idm/releases):
+
+| Platform | Artifact | Architecture |
+| :--- | :--- | :--- |
+| **Windows (Intel / AMD)** | `rust-idm-windows-x64.zip` | `x86_64-pc-windows-msvc` |
+| **Windows ARM (Snapdragon / Surface)** | `rust-idm-windows-arm64.zip` | `aarch64-pc-windows-msvc` |
+| **macOS (Apple Silicon M1–M4)** | `rust-idm-macos-apple-silicon.zip` | `aarch64-apple-darwin` |
+| **macOS (Intel)** | `rust-idm-macos-intel.zip` | `x86_64-apple-darwin` |
+| **Browser Extension (Store-ready)** | `browser-extension-rustidm-pro-v1.1.2.zip` | Chrome / Edge / Brave / Opera |
+
+> **Tip:** Every desktop release archive includes `rust-idm`, `rust-idm-cli`, `rust-idm-mcp`, and the `browser-extension/` folder.
+
+---
+
+## 🧩 Browser Extension (`v1.1.2`)
+
+1. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`).
+2. Enable **Developer mode** (top right).
+3. Click **Load unpacked** and select the **`browser-extension/`** folder (not `icons/`).
+4. Pin **RustIDM Pro** to the toolbar and verify the popup shows `● Connected to RustIDM (Active)`.
+
+**What it handles automatically:**
+- Captures downloads via `onDeterminingFilename` (resolves redirects & real filenames).
+- Pauses the browser download **before** handoff so small files never finish early or get lost.
+- Ignores old completed/cancelled history entries (`state === "in_progress"` + `< 60s` check).
+- Right-click any **HTTP**, **HTTPS**, **`magnet:`**, or **`.torrent`** link → **Download with RustIDM Pro**.
+
+---
+
+## 📱 Mobile PWA Remote
+
+1. Open **RustIDM Pro** on your PC and click **`📱 Copy Phone URL`** in the sidebar (e.g. `http://192.168.1.6:45678`).
+2. Open that URL on your phone (connected to the **same Wi-Fi**).
+3. Install it like a native app:
+   - **Android (Chrome):** Menu `⋮` → **Install app / Add to Home screen**.
+   - **iPhone (Safari):** Share → **Add to Home Screen**.
+
+---
+
+## ⌨️ CLI & MCP Server
+
+### Terminal CLI (`rust-idm-cli`)
 ```bash
-# Queue a download (connects to running daemon or downloads directly)
+# Add HTTP/HTTPS, magnet link, or .torrent file
 rust-idm-cli add "https://example.com/archive.zip" --threads 8
+rust-idm-cli add "magnet:?xt=urn:btih:..."
 
-# Download and wait with live terminal progress
-rust-idm-cli add "https://example.com/archive.zip" --dir "D:\Downloads" --wait
+# Wait for completion with live progress
+rust-idm-cli add "https://example.com/file.iso" --dir "./downloads" --wait
 
-# List, inspect, pause, resume, or remove downloads
+# Manage downloads
 rust-idm-cli list
 rust-idm-cli status <ID_PREFIX>
 rust-idm-cli pause <ID_PREFIX>
@@ -71,12 +143,7 @@ rust-idm-cli resume <ID_PREFIX>
 rust-idm-cli remove <ID_PREFIX> --delete-file
 ```
 
----
-
-## MCP Server (`rust-idm-mcp`)
-
-Add `rust-idm-mcp.exe` to any MCP-compatible client configuration:
-
+### MCP Server (`rust-idm-mcp`)
 ```json
 {
   "mcpServers": {
@@ -87,53 +154,38 @@ Add `rust-idm-mcp.exe` to any MCP-compatible client configuration:
   }
 }
 ```
-
-Available MCP tools: `add_download`, `list_downloads`, `get_download_status`, `pause_download`, `resume_download`, `remove_download`.
+**Tools:** `add_download`, `list_downloads`, `get_download_status`, `pause_download`, `resume_download`, `remove_download`.
 
 ---
 
-## Building from Source
+## 🛠 Building from Source
 
-```powershell
-# Run unit tests
+```bash
+# Run unit & end-to-end integration tests
 cargo test
 
-# Build optimized release binaries (rust-idm, rust-idm-cli, rust-idm-mcp)
+# Build optimized release binaries
 cargo build --release --bins
 
-# Build MSI installer (requires WiX Toolset v7)
+# Windows MSI Installer (requires WiX Toolset v4+)
 cd installer
-wix build Package.wxs -o ..\target\release\RustIDM-Pro-0.1.0-x64.msi
+wix build Package.wxs -o ../target/release/RustIDM-Pro-0.2.0-x64.msi
 ```
 
 ---
 
-## Project Structure
+## 🤝 Contributing
 
-```text
-rust-idm/
-├── assets/              # Windows application icon & resource script
-├── browser-extension/   # Manifest V3 Chrome/Edge download catcher
-├── installer/           # WiX v7 MSI installer definition (Package.wxs)
-├── src/
-│   ├── bin/
-│   │   ├── cli.rs       # rust-idm-cli binary
-│   │   └── mcp.rs       # rust-idm-mcp stdio MCP server
-│   ├── engine.rs        # Multi-segment async download engine & rate limiter
-│   ├── icon.rs          # Programmatic brand icon generator
-│   ├── lib.rs           # Shared library exports
-│   ├── main.rs          # Desktop GUI entry point, single-instance guard & System Tray handler
-│   ├── mobile_ui.rs     # Mobile PWA remote control interface
-│   ├── models.rs        # DownloadItem, SegmentState & formatting helpers
-│   ├── notify.rs        # Desktop notification helpers
-│   ├── server.rs        # Local HTTP auto-capture & daemon control API
-│   └── ui.rs            # Figma-designed egui desktop interface
-├── build.rs             # Generates icon.ico and embeds Windows EXE resources
-└── Cargo.toml
-```
+Contributions, bug reports, and feature requests are welcome!  
+Check out [CONTRIBUTING.md](CONTRIBUTING.md) and open an issue or pull request.
 
----
+## 📄 License
 
-## License
+Distributed under the **[MIT License](LICENSE)** — free for personal and commercial use.
 
-This project is licensed under the [MIT License](LICENSE).
+<div align="center">
+  <br />
+  <img src="assets/logo.svg" alt="RustIDM Pro" width="44" />
+  <br />
+  <sub>If RustIDM Pro saves you time, consider giving it a ⭐ on GitHub!</sub>
+</div>

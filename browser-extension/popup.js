@@ -92,17 +92,39 @@ async function loadList() {
   }
 }
 
+function isNewerVer(cur, latest) {
+  if (!cur || !latest) return false;
+  const a = String(cur).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const b = String(latest).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((b[i] || 0) > (a[i] || 0)) return true;
+    if ((b[i] || 0) < (a[i] || 0)) return false;
+  }
+  return false;
+}
+
 function checkHealth() {
   statusEl.textContent = "Checking RustIDM...";
   statusEl.className = "status";
+  const updBanner = document.getElementById("updBanner");
+  const updText = document.getElementById("updText");
+  const myVer = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "1.2.0";
+
   fetch(`${RUSTIDM_API}/health`)
     .then((r) => r.json())
     .then((data) => {
       if (data.status === "ok") {
         statusEl.textContent = data.enabled
-          ? "● Connected to RustIDM (Active)"
+          ? `● Connected to RustIDM (Active)`
           : "● Connected (Auto-Capture Paused)";
         statusEl.className = data.enabled ? "status ok" : "status off";
+
+        if (updBanner && updText && data.ext_version && isNewerVer(myVer, data.ext_version)) {
+          updText.textContent = `🚀 Extension v${data.ext_version} available (you have v${myVer})`;
+          updBanner.style.display = "flex";
+        } else if (updBanner) {
+          updBanner.style.display = "none";
+        }
       } else {
         statusEl.textContent = "○ Unexpected response from RustIDM";
         statusEl.className = "status off";

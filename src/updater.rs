@@ -1,8 +1,35 @@
 use serde::Deserialize;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const CURRENT_EXT_VERSION: &str = "1.2.0";
 const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/houssem2055/rust-idm/releases/latest";
+const LATEST_EXT_MANIFEST_URL: &str =
+    "https://raw.githubusercontent.com/houssem2055/rust-idm/main/browser-extension/manifest.json";
+
+#[derive(Debug, Deserialize)]
+struct RemoteExtManifest {
+    version: String,
+}
+
+/// Checks if a newer browser extension version is published on GitHub.
+pub async fn check_for_extension_update() -> Option<String> {
+    let client = reqwest::Client::builder()
+        .user_agent("RustIDM-Updater/1.0")
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .ok()?;
+    let resp = client.get(LATEST_EXT_MANIFEST_URL).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let m: RemoteExtManifest = resp.json().await.ok()?;
+    if is_newer_version(CURRENT_EXT_VERSION, &m.version) {
+        Some(m.version)
+    } else {
+        None
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct UpdateInfo {

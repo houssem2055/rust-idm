@@ -144,7 +144,9 @@ pub fn spawn_capture_server(
 
                 if method == "GET" && path == "/health" {
                     let body = format!(
-                        "{{\"status\":\"ok\",\"app\":\"RustIDM\",\"enabled\":{},\"mobile_url\":\"{}\"}}",
+                        "{{\"status\":\"ok\",\"app\":\"RustIDM\",\"version\":\"{}\",\"ext_version\":\"{}\",\"enabled\":{},\"mobile_url\":\"{}\"}}",
+                        crate::updater::CURRENT_VERSION,
+                        crate::updater::CURRENT_EXT_VERSION,
                         en.load(Ordering::Relaxed),
                         mobile_remote_url()
                     );

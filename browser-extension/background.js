@@ -2,7 +2,7 @@ const RUSTIDM_API = "http://127.0.0.1:45678";
 const handledIds = new Set();
 
 async function getSettings() {
-  return chrome.storage.local.get({ enabled: true, minSizeBytes: 0 });
+  return chrome.storage.local.get({ enabled: true, minSizeMb: 0 });
 }
 
 async function recordStatus(lastEvent, lastError = null) {
@@ -46,6 +46,38 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 2500) {
   }
 }
 
+async function updateBadge(text, color) {
+  try {
+    await chrome.action.setBadgeText({ text });
+    await chrome.action.setBadgeBackgroundColor({ color });
+  } catch {
+    // Ignore on browsers that don't support badge styling
+  }
+}
+
+async function refreshBadge() {
+  try {
+    const settings = await getSettings();
+    if (!settings.enabled) {
+      await updateBadge("OFF", "#f59e0b");
+      return;
+    }
+    const resp = await fetchWithTimeout(`${RUSTIDM_API}/health`, {}, 1500);
+    if (!resp.ok) {
+      await updateBadge("!", "#ef4444");
+      return;
+    }
+    const health = await resp.json();
+    if (!health.enabled) {
+      await updateBadge("II", "#f59e0b");
+      return;
+    }
+    await updateBadge("ON", "#10b981");
+  } catch {
+    await updateBadge("", "#64748b");
+  }
+}
+
 async function sendToRustIdm(url, filename = null, threads = 8) {
   const healthResp = await fetchWithTimeout(`${RUSTIDM_API}/health`);
   if (!healthResp.ok) {
@@ -56,11 +88,15 @@ async function sendToRustIdm(url, filename = null, threads = 8) {
     return { ok: false, reason: "Auto-capture is paused in RustIDM Pro" };
   }
 
-  const addResp = await fetchWithTimeout(`${RUSTIDM_API}/add`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url, filename, threads })
-  }, 4000);
+  const addResp = await fetchWithTimeout(
+    `${RUSTIDM_API}/add`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, filename, threads })
+    },
+    4000
+  );
 
   if (!addResp.ok) {
     const errBody = await addResp.text().catch(() => "");
@@ -88,9 +124,7 @@ async function safeResume(id) {
 async function interceptDownload(downloadItem, source) {
   if (!downloadItem || handledIds.has(downloadItem.id)) return;
 
-  // CRITICAL: Only intercept brand-new, actively in-progress downloads!
-  // Chrome/Edge can fire onDeterminingFilename for old completed/cancelled items
-  // when reloading the extension or restarting the browser.
+  // Only intercept brand-new, actively in-progress downloads
   if (downloadItem.state && downloadItem.state !== "in_progress") return;
   if (downloadItem.startTime) {
     const startedMs = Date.parse(downloadItem.startTime);
@@ -105,19 +139,17 @@ async function interceptDownload(downloadItem, source) {
   const url = downloadItem.finalUrl || downloadItem.url;
   if (!isHttpUrl(url)) return;
 
-  // Ignore tiny files if user configured a minimum size
-  if (settings.minSizeBytes > 0 && downloadItem.totalBytes > 0 && downloadItem.totalBytes < settings.minSizeBytes) {
+  const minBytes = (Number(settings.minSizeMb) || 0) * 1024 * 1024;
+  if (minBytes > 0 && downloadItem.totalBytes > 0 && downloadItem.totalBytes < minBytes) {
     return;
   }
 
   handledIds.add(downloadItem.id);
-  // Prevent unbounded set growth
   if (handledIds.size > 500) {
     const first = handledIds.values().next().value;
     handledIds.delete(first);
   }
 
-  // Pause browser download immediately so small files don't finish before handoff
   await safePause(downloadItem.id);
 
   const filename = extractFilename(downloadItem.filename);
@@ -127,12 +159,13 @@ async function interceptDownload(downloadItem, source) {
       await chrome.downloads.cancel(downloadItem.id).catch(() => {});
       await chrome.downloads.erase({ id: downloadItem.id }).catch(() => {});
       await recordStatus(`Captured (${source}): ${filename || url}`, null);
+      await updateBadge("✓", "#3b82f6");
+      setTimeout(refreshBadge, 2000);
     } else {
       await safeResume(downloadItem.id);
       await recordStatus(`Skipped: ${res.reason}`, null);
     }
   } catch (err) {
-    // Fall back safely to browser download if RustIDM is unreachable or errors
     await safeResume(downloadItem.id);
     const msg = err && err.message ? err.message : String(err);
     console.warn("RustIDM handoff failed, resuming in browser:", msg);
@@ -140,25 +173,26 @@ async function interceptDownload(downloadItem, source) {
   }
 }
 
-// Primary hook: fires once headers/finalUrl/filename are determined
-chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
-  // Always call suggest() synchronously to avoid stalling Chrome's download pipeline
-  suggest();
-  interceptDownload(downloadItem, "onDeterminingFilename");
-});
+// Chrome/Edge/Opera/Brave use onDeterminingFilename; Firefox falls back cleanly to onCreated
+const hasDetermining = Boolean(
+  chrome.downloads && chrome.downloads.onDeterminingFilename
+);
+if (hasDetermining) {
+  chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
+    suggest();
+    interceptDownload(downloadItem, "onDeterminingFilename");
+  });
+}
 
-// Secondary hook: catch downloads immediately if onCreated already has an HTTP(S) URL
 chrome.downloads.onCreated.addListener((downloadItem) => {
   if (downloadItem && isHttpUrl(downloadItem.finalUrl || downloadItem.url)) {
-    // If filename is already known or it's not a redirect stub, intercept right away;
-    // otherwise let onDeterminingFilename handle it with the resolved finalUrl & filename.
-    if (downloadItem.filename) {
+    if (!hasDetermining || downloadItem.filename) {
       interceptDownload(downloadItem, "onCreated");
     }
   }
 });
 
-// Context menu: right-click any HTTP, HTTPS, magnet, or .torrent link
+// Context menus: download link OR download current page video/media
 function setupContextMenu() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
@@ -166,44 +200,71 @@ function setupContextMenu() {
       title: "Download with RustIDM Pro",
       contexts: ["link"]
     });
+    chrome.contextMenus.create({
+      id: "rustidm-download-page",
+      title: "Send Page Video / Media to RustIDM Pro",
+      contexts: ["page", "video", "audio"]
+    });
   });
 }
 
-chrome.runtime.onInstalled.addListener(setupContextMenu);
-chrome.runtime.onStartup.addListener(setupContextMenu);
+chrome.runtime.onInstalled.addListener(() => {
+  setupContextMenu();
+  refreshBadge();
+});
+chrome.runtime.onStartup.addListener(() => {
+  setupContextMenu();
+  refreshBadge();
+});
+chrome.storage.onChanged.addListener(() => {
+  refreshBadge();
+});
 
-chrome.contextMenus.onClicked.addListener(async (info) => {
-  if (info.menuItemId !== "rustidm-download-link") return;
-  const url = info.linkUrl;
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  let url = null;
+  if (info.menuItemId === "rustidm-download-link") {
+    url = info.linkUrl;
+  } else if (info.menuItemId === "rustidm-download-page") {
+    url = info.srcUrl || info.pageUrl || (tab && tab.url);
+  }
   if (!isSupportedLink(url)) return;
+
   try {
     const res = await sendToRustIdm(url, null, 8);
     if (res.ok) {
-      await recordStatus(`Sent link: ${url}`, null);
+      await recordStatus(`Sent: ${url}`, null);
+      await updateBadge("✓", "#3b82f6");
+      setTimeout(refreshBadge, 2000);
     } else {
-      await recordStatus(`Skipped link: ${res.reason}`, null);
+      await recordStatus(`Skipped: ${res.reason}`, null);
     }
   } catch (err) {
     const msg = err && err.message ? err.message : String(err);
-    await recordStatus("Context menu failed", msg);
+    await recordStatus("Send failed", msg);
   }
 });
 
-// Allow popup to send a manual URL/magnet directly
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg && msg.type === "send_url") {
+  if (!msg) return;
+  if (msg.type === "send_url") {
     sendToRustIdm(msg.url, msg.filename || null, 8)
       .then((res) => {
         if (res.ok) {
-          recordStatus(`Manual add: ${msg.url}`, null);
+          recordStatus(`Sent: ${msg.url}`, null);
+          updateBadge("✓", "#3b82f6");
+          setTimeout(refreshBadge, 2000);
         }
         sendResponse(res);
       })
       .catch((err) => {
         const m = err && err.message ? err.message : String(err);
-        recordStatus("Manual add failed", m);
+        recordStatus("Send failed", m);
         sendResponse({ ok: false, reason: m });
       });
-    return true; // async response
+    return true;
+  }
+  if (msg.type === "refresh_badge") {
+    refreshBadge().then(() => sendResponse({ ok: true }));
+    return true;
   }
 });

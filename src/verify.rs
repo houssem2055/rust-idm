@@ -84,3 +84,22 @@ pub fn scan_with_defender(path: &Path) -> Result<String, String> {
         Err("Windows Defender scan is Windows-only".to_string())
     }
 }
+
+/// Compares a computed SHA-256 hex digest with a user-supplied expected hash (case-insensitive).
+pub fn hashes_match(actual: &str, expected: &str) -> bool {
+    let a = actual.trim().to_ascii_lowercase();
+    let e = expected.trim().to_ascii_lowercase();
+    !a.is_empty() && !e.is_empty() && a == e
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hashes_match;
+
+    #[test]
+    fn test_hashes_match() {
+        assert!(hashes_match("AbCd1234", "  abcd1234  "));
+        assert!(!hashes_match("abcd1234", "abcd1235"));
+        assert!(!hashes_match("", ""));
+    }
+}

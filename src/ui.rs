@@ -8,7 +8,7 @@ use rust_idm::server::{PendingDownload, LISTEN_PORT};
 use rust_idm::updater::{self, UpdateInfo, CURRENT_VERSION};
 use crate::TrayHandles;
 use eframe::egui;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -187,6 +187,11 @@ pub struct RustIdmApp {
 
     // File verification (SHA-256 / Defender scan) result
     verify_result: Arc<Mutex<Option<(String, String)>>>,
+    expected_sha256: String,
+
+    // Live speed graph history (last 60 samples)
+    speed_history: VecDeque<f64>,
+    last_speed_sample: Instant,
 }
 
 impl RustIdmApp {
@@ -263,6 +268,9 @@ impl RustIdmApp {
             format_sizes_url: String::new(),
             format_sizes_loading: Arc::new(AtomicBool::new(false)),
             verify_result: Arc::new(Mutex::new(None)),
+            expected_sha256: String::new(),
+            speed_history: VecDeque::with_capacity(60),
+            last_speed_sample: Instant::now(),
         }
     }
 
@@ -932,6 +940,48 @@ impl eframe::App for RustIdmApp {
                                 true,
                             );
                         }
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .button("Export JSON")
+                                .on_hover_text("Back up download history to JSON")
+                                .clicked()
+                            {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .set_file_name("rustidm_downloads.json")
+                                    .save_file()
+                                {
+                                    if let Ok(json) = serde_json::to_string_pretty(&items_snapshot) {
+                                        let _ = std::fs::write(path, json);
+                                        self.protocol_status = Some("✓ Exported JSON".to_string());
+                                    }
+                                }
+                            }
+                            if ui
+                                .button("Export CSV")
+                                .on_hover_text("Export download list to CSV")
+                                .clicked()
+                            {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .set_file_name("rustidm_downloads.csv")
+                                    .save_file()
+                                {
+                                    let mut csv = String::from("id,filename,url,total_size,status\n");
+                                    for it in &items_snapshot {
+                                        csv.push_str(&format!(
+                                            "{},\"{}\",\"{}\",{:?},{:?}\n",
+                                            it.id,
+                                            it.filename.replace('"', "\"\""),
+                                            it.url.replace('"', "\"\""),
+                                            it.total_size.unwrap_or(0),
+                                            it.status
+                                        ));
+                                    }
+                                    let _ = std::fs::write(path, csv);
+                                    self.protocol_status = Some("✓ Exported CSV".to_string());
+                                }
+                            }
+                        });
                         if let Ok(st_guard) = self.update_status.lock() {
                             if let Some(st) = st_guard.as_ref() {
                                 ui.add_space(2.0);
@@ -965,6 +1015,15 @@ impl eframe::App for RustIdmApp {
                         .filter(|i| i.status == DownloadStatus::Downloading)
                         .map(|i| i.speed_bps)
                         .sum();
+                    if self.last_speed_sample.elapsed() >= Duration::from_millis(500) {
+                        self.last_speed_sample = Instant::now();
+                        if self.speed_history.len() >= 60 {
+                            self.speed_history.pop_front();
+                        }
+                        self.speed_history.push_back(total_speed);
+                    }
+                    draw_speed_graph(ui, &self.speed_history);
+                    ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new(format!("Speed: {}", format_speed(total_speed)))
                             .size(13.0)
@@ -1080,7 +1139,41 @@ impl eframe::App for RustIdmApp {
                     if let Ok(g) = self.verify_result.lock() {
                         if let Some((vid, msg)) = g.as_ref() {
                             if vid == &sel.id {
-                                ui.label(egui::RichText::new(msg).size(11.0).color(STATUS_SUCCESS));
+                                let col = if msg.contains("Mismatch") || msg.contains("Threat") {
+                                    STATUS_ERROR
+                                } else {
+                                    STATUS_SUCCESS
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(msg).size(11.0).color(col));
+                                    if let Some(actual) = msg.strip_prefix("SHA-256: ") {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.expected_sha256)
+                                                .hint_text("Paste expected SHA-256...")
+                                                .desired_width(180.0),
+                                        );
+                                        if !self.expected_sha256.trim().is_empty() {
+                                            if rust_idm::verify::hashes_match(
+                                                actual,
+                                                &self.expected_sha256,
+                                            ) {
+                                                ui.label(
+                                                    egui::RichText::new("✓ Match")
+                                                        .size(11.0)
+                                                        .strong()
+                                                        .color(STATUS_SUCCESS),
+                                                );
+                                            } else {
+                                                ui.label(
+                                                    egui::RichText::new("✗ Mismatch!")
+                                                        .size(11.0)
+                                                        .strong()
+                                                        .color(STATUS_ERROR),
+                                                );
+                                            }
+                                        }
+                                    }
+                                });
                             }
                         }
                     }
@@ -1968,6 +2061,39 @@ fn format_with_size(fmt: MediaFormat, sizes: &HashMap<MediaFormat, u64>) -> Stri
     match sizes.get(&fmt) {
         Some(&bytes) if bytes > 0 => format!("{}  —  {}", fmt.label(), format_bytes(bytes)),
         _ => fmt.label().to_string(),
+    }
+}
+
+fn draw_speed_graph(ui: &mut egui::Ui, history: &VecDeque<f64>) {
+    let desired = egui::vec2(ui.available_width(), 42.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let p = ui.painter();
+    p.rect(
+        rect,
+        6.0,
+        BG_SURFACE,
+        egui::Stroke::new(1.0_f32, BORDER_SUBTLE),
+    );
+    if history.len() < 2 {
+        return;
+    }
+    let max_val = history
+        .iter()
+        .copied()
+        .fold(1024.0_f64, |a, b| a.max(b));
+    let n = (history.len() - 1) as f32;
+    let pts: Vec<egui::Pos2> = history
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let x = rect.left() + 4.0 + (i as f32 / n) * (rect.width() - 8.0);
+            let frac = (v / max_val).clamp(0.0, 1.0) as f32;
+            let y = rect.bottom() - 4.0 - frac * (rect.height() - 8.0);
+            egui::pos2(x, y)
+        })
+        .collect();
+    for pair in pts.windows(2) {
+        p.line_segment([pair[0], pair[1]], egui::Stroke::new(1.8_f32, ACCENT_CYAN));
     }
 }
 

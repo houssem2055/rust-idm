@@ -67,7 +67,16 @@ pub fn is_mega_url(s: &str) -> bool {
     lower.contains("mega.nz/") || lower.contains("mega.co.nz/")
 }
 
+pub fn is_stream_manifest(s: &str) -> bool {
+    let lower = s.trim().to_lowercase();
+    let without_query = lower.split('?').next().unwrap_or(&lower);
+    without_query.ends_with(".m3u8") || without_query.ends_with(".mpd")
+}
+
 pub fn is_video_url(s: &str) -> bool {
+    if is_stream_manifest(s) {
+        return true;
+    }
     let Ok(parsed) = Url::parse(s.trim()) else {
         return false;
     };
@@ -401,6 +410,8 @@ mod tests {
         assert!(is_video_url("https://www.bilibili.com/video/BV1xx411c7mD"));
         assert!(!is_video_url("https://example.com/movie.mp4"));
         assert!(!is_video_url("https://notyoutube.com/watch?v=123"));
+        assert!(is_video_url("https://cdn.example.com/live/master.m3u8?token=xyz"));
+        assert!(is_video_url("https://cdn.example.com/video/manifest.mpd"));
     }
 
     #[test]

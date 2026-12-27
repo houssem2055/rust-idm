@@ -232,6 +232,8 @@ pub struct RustIdmApp {
     show_shortcuts_modal: bool,
     show_status_modal: bool,
     compact_view: bool,
+    sidebar_collapsed: bool,
+    torrent_files_search: String,
     ui_scale: f32,
     focus_search: bool,
     toasts: Vec<(String, Instant)>,
@@ -328,6 +330,8 @@ impl RustIdmApp {
             show_shortcuts_modal: false,
             show_status_modal: false,
             compact_view: false,
+            sidebar_collapsed: false,
+            torrent_files_search: String::new(),
             ui_scale: 1.0,
             focus_search: false,
             toasts: Vec::new(),
@@ -558,6 +562,21 @@ impl eframe::App for RustIdmApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    if ui
+                        .add_sized(
+                            [28.0, 32.0],
+                            egui::Button::new(if self.sidebar_collapsed { "▶" } else { "◀" }),
+                        )
+                        .on_hover_text(if self.sidebar_collapsed {
+                            "Expand Sidebar"
+                        } else {
+                            "Collapse Sidebar"
+                        })
+                        .clicked()
+                    {
+                        self.sidebar_collapsed = !self.sidebar_collapsed;
+                    }
+                    ui.add_space(4.0);
                     let add_btn = egui::Button::new(
                         egui::RichText::new(tr(lang, "add_url"))
                             .strong()
@@ -823,7 +842,7 @@ impl eframe::App for RustIdmApp {
                     .inner_margin(egui::Margin::same(16.0))
                     .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE)),
             )
-            .show(ctx, |ui| {
+            .show_animated(ctx, !self.sidebar_collapsed, |ui| {
                 ui.horizontal(|ui| {
                     draw_brand_logo(ui, 34.0);
                     ui.add_space(4.0);
@@ -1631,6 +1650,46 @@ impl eframe::App for RustIdmApp {
                     .inner_margin(egui::Margin::same(18.0)),
             )
             .show(ctx, |ui| {
+                // Top Live Summary Bar
+                let active_n = items_snapshot
+                    .iter()
+                    .filter(|i| i.status == DownloadStatus::Downloading)
+                    .count();
+                let done_n = items_snapshot
+                    .iter()
+                    .filter(|i| i.status == DownloadStatus::Completed)
+                    .count();
+                let err_n = items_snapshot
+                    .iter()
+                    .filter(|i| matches!(i.status, DownloadStatus::Error(_)))
+                    .count();
+                let total_bps: f64 = items_snapshot
+                    .iter()
+                    .filter(|i| i.status == DownloadStatus::Downloading)
+                    .map(|i| i.speed_bps)
+                    .sum();
+                ui.horizontal(|ui| {
+                    for (lbl, val, col) in [
+                        ("Speed", format_speed(total_bps), ACCENT_CYAN),
+                        ("Active", active_n.to_string(), ACCENT_PRIMARY),
+                        ("Done", done_n.to_string(), STATUS_SUCCESS),
+                        ("Failed", err_n.to_string(), if err_n > 0 { egui::Color32::from_rgb(239, 68, 68) } else { TEXT_SECONDARY }),
+                    ] {
+                        egui::Frame::none()
+                            .fill(BG_SURFACE)
+                            .stroke(egui::Stroke::new(0.8_f32, BORDER_SUBTLE))
+                            .rounding(6.0)
+                            .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(format!("{lbl}:")).size(11.0).color(TEXT_SECONDARY));
+                                    ui.label(egui::RichText::new(val).size(11.5).strong().color(col));
+                                });
+                            });
+                    }
+                });
+                ui.add_space(8.0);
+
                 // Auto-Update Available Banner
                 let upd_opt = self
                     .available_update
@@ -2099,6 +2158,36 @@ impl eframe::App for RustIdmApp {
                             {
                                 open_file(&item.final_path());
                             }
+                            click_resp.context_menu(|ui| {
+                                if ui.button("Open File").clicked() {
+                                    open_file(&item.final_path());
+                                    ui.close_menu();
+                                }
+                                if ui.button("Open Folder").clicked() {
+                                    open_folder(&item.save_dir);
+                                    ui.close_menu();
+                                }
+                                if item.status == DownloadStatus::Downloading {
+                                    if ui.button("Pause").clicked() {
+                                        self.manager.pause_download(&item.id);
+                                        ui.close_menu();
+                                    }
+                                } else if ui.button("Resume").clicked() {
+                                    self.manager.start_download(item.id.clone());
+                                    ui.close_menu();
+                                }
+                                if !item.is_torrent() && ui.button("Refresh Link").clicked() {
+                                    self.refresh_link_id = Some(item.id.clone());
+                                    self.refresh_link_url = item.url.clone();
+                                    ui.close_menu();
+                                }
+                                if ui.button("Delete").clicked() {
+                                    self.confirm_delete_id = Some(item.id.clone());
+                                    self.confirm_delete_bulk.clear();
+                                    self.delete_disk_file = false;
+                                    ui.close_menu();
+                                }
+                            });
                             ui.add_space(10.0);
                         }
                     });
@@ -2165,6 +2254,16 @@ impl eframe::App for RustIdmApp {
                                 .filter(|_| self.format_sizes_url == self.new_url.trim())
                                 .map(|g| g.clone())
                                 .unwrap_or_default();
+                            for (lbl, preset) in [
+                                ("Best", MediaFormat::Best),
+                                ("1080p", MediaFormat::Mp4_1080p),
+                                ("720p", MediaFormat::Mp4_720p),
+                                ("MP3", MediaFormat::Mp3Audio),
+                            ] {
+                                if ui.selectable_label(self.new_media_format == preset, lbl).clicked() {
+                                    self.new_media_format = preset;
+                                }
+                            }
                             egui::ComboBox::from_id_salt("new_media_format")
                                 .width(265.0)
                                 .selected_text(format_with_size(self.new_media_format, &sizes_snap))
@@ -2652,11 +2751,22 @@ impl eframe::App for RustIdmApp {
                             .color(TEXT_SECONDARY),
                         );
                     });
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.torrent_files_search)
+                            .hint_text("Filter files...")
+                            .desired_width(f32::INFINITY),
+                    );
+                    let tf_query = self.torrent_files_search.trim().to_lowercase();
                     ui.separator();
                     egui::ScrollArea::vertical()
                         .max_height(280.0)
                         .show(ui, |ui| {
                             for f in files.iter_mut() {
+                                if !tf_query.is_empty()
+                                    && !f.name.to_lowercase().contains(&tf_query)
+                                {
+                                    continue;
+                                }
                                 ui.horizontal(|ui| {
                                     ui.checkbox(&mut f.selected, &f.name);
                                     ui.with_layout(

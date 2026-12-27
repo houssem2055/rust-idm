@@ -12,7 +12,7 @@
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <!-- Replace with your real 32-character Store IDs after publishing to Chrome Web Store / Edge Add-ons -->
     <Property Id="CHROME_EXT_ID" Value="" />
-    <Property Id="EDGE_EXT_ID" Value="" />
+    <Property Id="EDGE_EXT_ID" Value="gfeeojlehkiajmhaipjdbndhlkfknafe" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="RustIDM Pro">

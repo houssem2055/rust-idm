@@ -156,6 +156,8 @@ fn main() -> eframe::Result<()> {
     let server_online = Arc::new(AtomicBool::new(false));
     let show_window_flag = Arc::new(AtomicBool::new(false));
     let is_visible_flag = Arc::new(AtomicBool::new(!start_in_background));
+    let confirm_before_download = Arc::new(AtomicBool::new(true));
+    let pending_queue = Arc::new(std::sync::Mutex::new(Vec::<server::PendingDownload>::new()));
 
     {
         let _guard = runtime.enter();
@@ -165,6 +167,8 @@ fn main() -> eframe::Result<()> {
             auto_capture_enabled.clone(),
             server_online.clone(),
             show_window_flag.clone(),
+            confirm_before_download.clone(),
+            pending_queue.clone(),
         );
     }
 
@@ -268,7 +272,7 @@ fn main() -> eframe::Result<()> {
             let vis_show = is_visible_flag.clone();
             let show_flag = show_window_flag.clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_millis(200));
+                std::thread::sleep(std::time::Duration::from_millis(400));
                 if show_flag.swap(false, Ordering::Relaxed) {
                     vis_show.store(true, Ordering::Relaxed);
                     show_main_window_by_pid();
@@ -284,6 +288,8 @@ fn main() -> eframe::Result<()> {
                 server_online,
                 is_visible_flag,
                 tray_handles,
+                confirm_before_download,
+                pending_queue,
             )))
         }),
     )

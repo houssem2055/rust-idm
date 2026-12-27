@@ -2,13 +2,13 @@ use rust_idm::engine::DownloadManager;
 use rust_idm::models::{
     format_bytes, format_eta, format_speed, is_torrent_source, DownloadItem, DownloadStatus,
 };
-use rust_idm::server::LISTEN_PORT;
+use rust_idm::server::{PendingDownload, LISTEN_PORT};
 use crate::TrayHandles;
 use eframe::egui;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 // Figma Design System Color Tokens
@@ -79,6 +79,8 @@ pub struct RustIdmApp {
     auto_capture_enabled: Arc<AtomicBool>,
     server_online: Arc<AtomicBool>,
     is_visible_flag: Arc<AtomicBool>,
+    confirm_before_download: Arc<AtomicBool>,
+    pending_queue: Arc<Mutex<Vec<PendingDownload>>>,
     _tray_handles: Option<TrayHandles>,
     minimize_to_tray: bool,
     run_on_startup: bool,
@@ -95,6 +97,7 @@ pub struct RustIdmApp {
     last_clip_check: Instant,
     clipboard_banner_url: Option<String>,
     protocol_status: Option<String>,
+    cached_mobile_url: String,
 
     // Add URL modal state
     show_add_modal: bool,
@@ -108,6 +111,10 @@ pub struct RustIdmApp {
     confirm_delete_id: Option<String>,
     confirm_delete_bulk: Vec<String>,
     delete_disk_file: bool,
+
+    // Incoming download confirmation modal
+    pending_modal: Option<PendingDownload>,
+    pending_filename_input: String,
 }
 
 impl RustIdmApp {
@@ -117,6 +124,8 @@ impl RustIdmApp {
         server_online: Arc<AtomicBool>,
         is_visible_flag: Arc<AtomicBool>,
         tray_handles: Option<TrayHandles>,
+        confirm_before_download: Arc<AtomicBool>,
+        pending_queue: Arc<Mutex<Vec<PendingDownload>>>,
     ) -> Self {
         let default_dir = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
         let mut clipboard = arboard::Clipboard::new().ok();
@@ -129,6 +138,8 @@ impl RustIdmApp {
             auto_capture_enabled,
             server_online,
             is_visible_flag,
+            confirm_before_download,
+            pending_queue,
             _tray_handles: tray_handles,
             minimize_to_tray: true,
             run_on_startup: is_startup_enabled(),
@@ -143,6 +154,7 @@ impl RustIdmApp {
             last_clip_check: Instant::now(),
             clipboard_banner_url: None,
             protocol_status: None,
+            cached_mobile_url: rust_idm::server::mobile_remote_url(),
             show_add_modal: false,
             new_url: String::new(),
             new_filename: String::new(),
@@ -152,6 +164,8 @@ impl RustIdmApp {
             confirm_delete_id: None,
             confirm_delete_bulk: Vec::new(),
             delete_disk_file: false,
+            pending_modal: None,
+            pending_filename_input: String::new(),
         }
     }
 
@@ -168,7 +182,7 @@ impl RustIdmApp {
         if !self.clipboard_monitor || !self.is_visible_flag.load(Ordering::Relaxed) {
             return;
         }
-        if self.last_clip_check.elapsed() < Duration::from_millis(1500) {
+        if self.last_clip_check.elapsed() < Duration::from_millis(2500) {
             return;
         }
         self.last_clip_check = Instant::now();
@@ -214,15 +228,29 @@ impl eframe::App for RustIdmApp {
         self.handle_tray_and_close(ctx);
         self.poll_clipboard();
 
+        // Pull next incoming download awaiting user approval
+        if self.pending_modal.is_none() {
+            if let Ok(mut q) = self.pending_queue.lock() {
+                if !q.is_empty() {
+                    let next = q.remove(0);
+                    self.pending_filename_input = next.filename.clone().unwrap_or_default();
+                    self.pending_modal = Some(next);
+                }
+            }
+        }
+
         let items_snapshot = self.manager.items.blocking_read().clone();
         let any_active = items_snapshot
             .iter()
             .any(|i| matches!(i.status, DownloadStatus::Downloading | DownloadStatus::Queued));
 
-        if any_active {
-            ctx.request_repaint_after(Duration::from_millis(120));
-        } else if self.is_visible_flag.load(Ordering::Relaxed) && self.clipboard_monitor {
-            ctx.request_repaint_after(Duration::from_millis(1500));
+        let is_visible = self.is_visible_flag.load(Ordering::Relaxed);
+        if is_visible {
+            if any_active {
+                ctx.request_repaint_after(Duration::from_millis(250));
+            } else if self.clipboard_monitor {
+                ctx.request_repaint_after(Duration::from_millis(2500));
+            }
         }
 
         let selected_item = self
@@ -585,6 +613,27 @@ impl eframe::App for RustIdmApp {
                         }
                         ui.checkbox(&mut self.minimize_to_tray, "Keep in Tray on Close");
                         ui.checkbox(&mut self.clipboard_monitor, "Clipboard Monitor");
+                        let mut notif_on = self
+                            .manager
+                            .notifications_enabled
+                            .load(Ordering::Relaxed);
+                        if ui
+                            .checkbox(&mut notif_on, "Desktop Notifications")
+                            .changed()
+                        {
+                            self.manager
+                                .notifications_enabled
+                                .store(notif_on, Ordering::Relaxed);
+                        }
+                        let mut confirm_on =
+                            self.confirm_before_download.load(Ordering::Relaxed);
+                        if ui
+                            .checkbox(&mut confirm_on, "Confirm Before Download")
+                            .changed()
+                        {
+                            self.confirm_before_download
+                                .store(confirm_on, Ordering::Relaxed);
+                        }
                         ui.add_space(4.0);
                         if ui
                             .add_sized(
@@ -610,7 +659,7 @@ impl eframe::App for RustIdmApp {
                             self.protocol_status = Some(register_rustidm_protocol());
                         }
                         ui.add_space(4.0);
-                        let mobile_url = rust_idm::server::mobile_remote_url();
+                        let mobile_url = &self.cached_mobile_url;
                         if ui
                             .add_sized(
                                 [ui.available_width(), 26.0],
@@ -1127,6 +1176,114 @@ impl eframe::App for RustIdmApp {
                         }
                     });
                 });
+        }
+
+        // Incoming Download Confirmation Modal (IDM-style approval dialog)
+        if self.pending_modal.is_some() {
+            let mut approve = false;
+            let mut cancel = false;
+            let mut pick_dir = false;
+            if let Some(pending) = self.pending_modal.as_mut() {
+                let is_torr = is_torrent_source(&pending.url);
+                egui::Window::new(if is_torr {
+                    "Confirm New Torrent"
+                } else {
+                    "Confirm New Download"
+                })
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_width(480.0);
+                    ui.label(
+                        egui::RichText::new("Do you want to start this download?")
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("URL:").size(12.0).color(TEXT_SECONDARY));
+                    ui.add_enabled(
+                        false,
+                        egui::TextEdit::singleline(&mut pending.url)
+                            .desired_width(f32::INFINITY),
+                    );
+
+                    ui.add_space(6.0);
+                    ui.label("Filename (optional):");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.pending_filename_input)
+                            .hint_text("Auto-detect")
+                            .desired_width(f32::INFINITY),
+                    );
+
+                    ui.add_space(6.0);
+                    ui.label("Save Directory:");
+                    ui.horizontal(|ui| {
+                        let mut dir_str = pending.save_dir.to_string_lossy().to_string();
+                        ui.add_enabled(
+                            false,
+                            egui::TextEdit::singleline(&mut dir_str).desired_width(350.0),
+                        );
+                        if ui.button("Browse...").clicked() {
+                            pick_dir = true;
+                        }
+                    });
+
+                    if !is_torr {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Connections (Threads):");
+                            ui.add(egui::Slider::new(&mut pending.threads, 1..=16));
+                        });
+                    }
+
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        let start_btn = egui::Button::new(
+                            egui::RichText::new("▶ Start Download")
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(STATUS_SUCCESS)
+                        .rounding(8.0);
+                        if ui.add_sized([150.0, 32.0], start_btn).clicked() {
+                            approve = true;
+                        }
+                        if ui.add_sized([90.0, 32.0], egui::Button::new("Cancel")).clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+
+                if pick_dir {
+                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                        pending.save_dir = folder;
+                    }
+                }
+            }
+
+            if approve {
+                if let Some(pending) = self.pending_modal.take() {
+                    let custom = {
+                        let t = self.pending_filename_input.trim();
+                        if t.is_empty() {
+                            None
+                        } else {
+                            Some(t.to_string())
+                        }
+                    };
+                    self.manager.add_download(
+                        pending.url,
+                        pending.save_dir,
+                        custom,
+                        pending.threads,
+                    );
+                    self.pending_filename_input.clear();
+                }
+            } else if cancel {
+                self.pending_modal = None;
+                self.pending_filename_input.clear();
+            }
         }
 
         // Delete Confirmation Modal (Single or Multi-Select)

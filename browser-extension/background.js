@@ -88,6 +88,17 @@ async function safeResume(id) {
 async function interceptDownload(downloadItem, source) {
   if (!downloadItem || handledIds.has(downloadItem.id)) return;
 
+  // CRITICAL: Only intercept brand-new, actively in-progress downloads!
+  // Chrome/Edge can fire onDeterminingFilename for old completed/cancelled items
+  // when reloading the extension or restarting the browser.
+  if (downloadItem.state && downloadItem.state !== "in_progress") return;
+  if (downloadItem.startTime) {
+    const startedMs = Date.parse(downloadItem.startTime);
+    if (!Number.isNaN(startedMs) && Date.now() - startedMs > 60_000) {
+      return;
+    }
+  }
+
   const settings = await getSettings();
   if (!settings.enabled) return;
 

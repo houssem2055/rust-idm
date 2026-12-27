@@ -1,4 +1,5 @@
 use crate::models::{is_torrent_source, DownloadItem, DownloadKind, DownloadStatus, SegmentState};
+use crate::notify;
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use futures_util::StreamExt;
@@ -85,6 +86,7 @@ pub struct DownloadManager {
     runtime: Handle,
     state_path: PathBuf,
     pub speed_limit_kbps: Arc<AtomicU64>,
+    pub notifications_enabled: Arc<AtomicBool>,
     rate_limiter: Arc<RateLimiter>,
 }
 
@@ -131,6 +133,7 @@ impl DownloadManager {
             runtime,
             state_path,
             speed_limit_kbps,
+            notifications_enabled: Arc::new(AtomicBool::new(true)),
             rate_limiter,
         }
     }
@@ -388,7 +391,7 @@ impl DownloadManager {
                     _ = cancel_rx.changed() => {
                         break;
                     }
-                    _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                    _ = tokio::time::sleep(Duration::from_millis(750)) => {}
                 }
 
                 let stats = handle.stats();
@@ -417,6 +420,7 @@ impl DownloadManager {
                 let name_opt = handle.name();
                 let is_finished = stats.finished;
 
+                let mut notify_event: Option<(&'static str, String)> = None;
                 {
                     let mut guard = mgr.items.write().await;
                     if let Some(it) = guard.iter_mut().find(|i| i.id == id) {
@@ -439,15 +443,25 @@ impl DownloadManager {
                             it.completed_at = Some(Utc::now());
                             it.speed_bps = 0.0;
                             it.eta_seconds = Some(0);
+                            notify_event = Some(("Torrent Completed", it.filename.clone()));
                         } else if let Some(err) = &stats.error {
                             it.status = DownloadStatus::Error(err.clone());
                             it.speed_bps = 0.0;
                             it.eta_seconds = None;
+                            notify_event = Some((
+                                "Torrent Error",
+                                format!("{}: {}", it.filename, err),
+                            ));
                         } else if *cancel_rx.borrow() {
                             it.status = DownloadStatus::Paused;
                             it.speed_bps = 0.0;
                             it.eta_seconds = None;
                         }
+                    }
+                }
+                if let Some((title, body)) = notify_event {
+                    if mgr.notifications_enabled.load(Ordering::Relaxed) {
+                        notify::send_notification(title, &body);
                     }
                 }
 
@@ -456,7 +470,7 @@ impl DownloadManager {
                 }
 
                 tick_count += 1;
-                if tick_count % 6 == 0 {
+                if tick_count % 12 == 0 {
                     mgr.save_state().await;
                 }
             }
@@ -858,7 +872,7 @@ impl DownloadManager {
                 let mut tick_count: u32 = 0;
 
                 while !stop_c.load(Ordering::Relaxed) {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    tokio::time::sleep(Duration::from_millis(350)).await;
                     if stop_c.load(Ordering::Relaxed) {
                         break;
                     }
@@ -900,7 +914,7 @@ impl DownloadManager {
                     }
 
                     tick_count += 1;
-                    if tick_count % 8 == 0 {
+                    if tick_count % 16 == 0 {
                         mgr.save_state().await;
                     }
                 }
@@ -979,15 +993,23 @@ impl DownloadManager {
                 it.eta_seconds = None;
             }
         } else if let Some(err_msg) = first_error {
+            let mut failed_name = None;
             let mut guard = self.items.write().await;
             if let Some(it) = guard.iter_mut().find(|i| i.id == id) {
                 for (idx, seg) in it.segments.iter_mut().enumerate() {
                     seg.downloaded = seg_downloaded[idx].load(Ordering::Relaxed);
                     seg.done = seg_done[idx].load(Ordering::Relaxed);
                 }
-                it.status = DownloadStatus::Error(err_msg);
+                it.status = DownloadStatus::Error(err_msg.clone());
                 it.speed_bps = 0.0;
                 it.eta_seconds = None;
+                failed_name = Some(it.filename.clone());
+            }
+            drop(guard);
+            if let Some(name) = failed_name {
+                if self.notifications_enabled.load(Ordering::Relaxed) {
+                    notify::send_notification("Download Error", &format!("{name}: {err_msg}"));
+                }
             }
         } else {
             // Rename .part to final path
@@ -998,6 +1020,7 @@ impl DownloadManager {
                 return;
             }
 
+            let mut completed_name = None;
             let mut guard = self.items.write().await;
             if let Some(it) = guard.iter_mut().find(|i| i.id == id) {
                 for (idx, seg) in it.segments.iter_mut().enumerate() {
@@ -1011,6 +1034,13 @@ impl DownloadManager {
                 it.completed_at = Some(Utc::now());
                 it.speed_bps = 0.0;
                 it.eta_seconds = Some(0);
+                completed_name = Some(it.filename.clone());
+            }
+            drop(guard);
+            if let Some(name) = completed_name {
+                if self.notifications_enabled.load(Ordering::Relaxed) {
+                    notify::send_notification("Download Completed", &name);
+                }
             }
         }
 

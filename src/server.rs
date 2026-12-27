@@ -5,10 +5,18 @@ use serde::Deserialize;
 use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::Duration;
+
+#[derive(Debug, Clone)]
+pub struct PendingDownload {
+    pub url: String,
+    pub filename: Option<String>,
+    pub save_dir: PathBuf,
+    pub threads: usize,
+}
 
 pub const LISTEN_PORT: u16 = 45678;
 
@@ -51,6 +59,8 @@ pub fn spawn_capture_server(
     enabled: Arc<AtomicBool>,
     server_online: Arc<AtomicBool>,
     show_window_flag: Arc<AtomicBool>,
+    confirm_before_download: Arc<AtomicBool>,
+    pending_queue: Arc<Mutex<Vec<PendingDownload>>>,
 ) {
     tokio::spawn(async move {
         let addr = format!("0.0.0.0:{LISTEN_PORT}");
@@ -74,6 +84,8 @@ pub fn spawn_capture_server(
             let dir = default_dir.clone();
             let en = enabled.clone();
             let show_flag = show_window_flag.clone();
+            let confirm_flag = confirm_before_download.clone();
+            let pending = pending_queue.clone();
 
             tokio::spawn(async move {
                 let Some((method, path, body_str)) = read_http_request(&mut socket).await else {
@@ -216,9 +228,27 @@ pub fn spawn_capture_server(
                                 .filter(|s| !s.trim().is_empty())
                                 .map(PathBuf::from)
                                 .unwrap_or(dir);
-                            mgr.add_download(payload.url, target_dir, custom, threads);
-                            let resp = http_response(200, "OK", "{\"queued\":true}");
-                            let _ = socket.write_all(resp.as_bytes()).await;
+                            if confirm_flag.load(Ordering::Relaxed) {
+                                if let Ok(mut q) = pending.lock() {
+                                    q.push(PendingDownload {
+                                        url: payload.url,
+                                        filename: custom,
+                                        save_dir: target_dir,
+                                        threads,
+                                    });
+                                }
+                                show_flag.store(true, Ordering::Relaxed);
+                                let resp = http_response(
+                                    200,
+                                    "OK",
+                                    "{\"queued\":true,\"awaiting_confirmation\":true}",
+                                );
+                                let _ = socket.write_all(resp.as_bytes()).await;
+                            } else {
+                                mgr.add_download(payload.url, target_dir, custom, threads);
+                                let resp = http_response(200, "OK", "{\"queued\":true}");
+                                let _ = socket.write_all(resp.as_bytes()).await;
+                            }
                         }
                         _ => {
                             let resp = http_response(

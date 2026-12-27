@@ -344,9 +344,6 @@ pub fn compute_format_sizes_from_json(json: &Value) -> HashMap<MediaFormat, u64>
         sizes.insert(MediaFormat::Mp3Audio, best_audio_bytes);
         sizes.insert(MediaFormat::M4aAudio, best_audio_bytes);
         sizes.insert(MediaFormat::OpusAudio, best_audio_bytes);
-        // Lossless/uncompressed formats are larger than lossy streams (rough estimate)
-        sizes.insert(MediaFormat::FlacAudio, best_audio_bytes.saturating_mul(3));
-        sizes.insert(MediaFormat::WavAudio, best_audio_bytes.saturating_mul(6));
     }
 
     sizes
@@ -421,5 +418,8 @@ mod tests {
         assert_eq!(map.get(&MediaFormat::Mp4_720p), Some(&45_000_000));
         assert_eq!(map.get(&MediaFormat::Mp4_360p), Some(&10_000_000));
         assert_eq!(map.get(&MediaFormat::Mp3Audio), Some(&5_000_000));
+        // Transcoded lossless formats must NOT show fabricated size guesses
+        assert_eq!(map.get(&MediaFormat::FlacAudio), None);
+        assert_eq!(map.get(&MediaFormat::WavAudio), None);
     }
 }

@@ -116,6 +116,35 @@ fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SortBy {
+    Newest,
+    Name,
+    Size,
+    Speed,
+    Progress,
+}
+
+impl SortBy {
+    const ALL: &'static [SortBy] = &[
+        SortBy::Newest,
+        SortBy::Name,
+        SortBy::Size,
+        SortBy::Speed,
+        SortBy::Progress,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            SortBy::Newest => "Newest",
+            SortBy::Name => "Name (A–Z)",
+            SortBy::Size => "Size",
+            SortBy::Speed => "Speed",
+            SortBy::Progress => "Progress",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CategoryFilter {
     All,
     Downloading,
@@ -142,6 +171,7 @@ pub struct RustIdmApp {
     selected_id: Option<String>,
     selected_ids: HashSet<String>,
     filter: CategoryFilter,
+    sort_by: SortBy,
     search_query: String,
 
     // Clipboard Monitor
@@ -244,6 +274,7 @@ impl RustIdmApp {
             selected_id: None,
             selected_ids: HashSet::new(),
             filter: CategoryFilter::All,
+            sort_by: SortBy::Newest,
             search_query: String::new(),
             clipboard,
             clipboard_monitor: true,
@@ -321,7 +352,7 @@ impl RustIdmApp {
 
     fn filtered_items<'a>(&self, items: &'a [DownloadItem]) -> Vec<&'a DownloadItem> {
         let q = self.search_query.trim().to_lowercase();
-        items
+        let mut out: Vec<&'a DownloadItem> = items
             .iter()
             .filter(|it| match self.filter {
                 CategoryFilter::All => true,
@@ -338,7 +369,32 @@ impl RustIdmApp {
                     || it.filename.to_lowercase().contains(&q)
                     || it.url.to_lowercase().contains(&q)
             })
-            .collect()
+            .collect();
+
+        match self.sort_by {
+            SortBy::Newest => {}
+            SortBy::Name => out.sort_by(|a, b| {
+                a.filename
+                    .to_lowercase()
+                    .cmp(&b.filename.to_lowercase())
+            }),
+            SortBy::Size => out.sort_by(|a, b| {
+                b.total_size
+                    .unwrap_or(0)
+                    .cmp(&a.total_size.unwrap_or(0))
+            }),
+            SortBy::Speed => out.sort_by(|a, b| {
+                b.speed_bps
+                    .partial_cmp(&a.speed_bps)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            SortBy::Progress => out.sort_by(|a, b| {
+                b.progress()
+                    .partial_cmp(&a.progress())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+        }
+        out
     }
 }
 
@@ -429,6 +485,41 @@ impl eframe::App for RustIdmApp {
             .iter()
             .map(|i| i.id.clone())
             .collect();
+
+        // Keyboard shortcuts: Ctrl+N (Add URL), Ctrl+A (Select All), Delete, Space (Pause/Resume)
+        if !ctx.wants_keyboard_input() {
+            if ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(egui::Key::N)) {
+                self.show_add_modal = true;
+                self.url_error = None;
+            }
+            if ctx.input(|i| (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(egui::Key::A)) {
+                for id in &filtered_ids {
+                    self.selected_ids.insert(id.clone());
+                }
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Delete)) && !self.selected_ids.is_empty() {
+                if self.selected_ids.len() > 1 {
+                    self.confirm_delete_bulk = self.selected_ids.iter().cloned().collect();
+                    self.confirm_delete_id = None;
+                } else {
+                    self.confirm_delete_id = self.selected_ids.iter().next().cloned();
+                    self.confirm_delete_bulk.clear();
+                }
+                self.delete_disk_file = false;
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+                if let Some(it) = &selected_item {
+                    if it.status == DownloadStatus::Downloading {
+                        self.manager.pause_download(&it.id);
+                    } else if matches!(
+                        it.status,
+                        DownloadStatus::Paused | DownloadStatus::Error(_) | DownloadStatus::Queued
+                    ) {
+                        self.manager.start_download(it.id.clone());
+                    }
+                }
+            }
+        }
 
         // Top Toolbar (Figma Design)
         egui::TopBottomPanel::top("toolbar")
@@ -845,6 +936,32 @@ impl eframe::App for RustIdmApp {
                                 .auto_categorize
                                 .store(auto_cat, Ordering::Relaxed);
                         }
+                        let mut auto_zip = self
+                            .manager
+                            .auto_extract_zip
+                            .load(Ordering::Relaxed);
+                        if ui
+                            .checkbox(&mut auto_zip, "Auto-Extract .zip")
+                            .on_hover_text("Automatically extract completed .zip archives")
+                            .changed()
+                        {
+                            self.manager
+                                .auto_extract_zip
+                                .store(auto_zip, Ordering::Relaxed);
+                        }
+                        let mut embed_meta = self
+                            .manager
+                            .embed_metadata
+                            .load(Ordering::Relaxed);
+                        if ui
+                            .checkbox(&mut embed_meta, "Embed Video Thumb/Meta")
+                            .on_hover_text("Embed thumbnail, metadata & chapters via yt-dlp")
+                            .changed()
+                        {
+                            self.manager
+                                .embed_metadata
+                                .store(embed_meta, Ordering::Relaxed);
+                        }
                         let mut shutdown_on = self
                             .manager
                             .shutdown_when_done
@@ -976,6 +1093,21 @@ impl eframe::App for RustIdmApp {
                                     if let Ok(json) = serde_json::to_string_pretty(&items_snapshot) {
                                         let _ = std::fs::write(path, json);
                                         self.protocol_status = Some("✓ Exported JSON".to_string());
+                                    }
+                                }
+                            }
+                            if ui
+                                .button("Import JSON")
+                                .on_hover_text("Restore downloads from a JSON backup")
+                                .clicked()
+                            {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .add_filter("JSON", &["json"])
+                                    .pick_file()
+                                {
+                                    if let Ok(content) = std::fs::read_to_string(path) {
+                                        let n = self.manager.import_downloads_json(content);
+                                        self.protocol_status = Some(format!("✓ Imported {n} items"));
                                     }
                                 }
                             }
@@ -1434,7 +1566,7 @@ impl eframe::App for RustIdmApp {
                     ui.add_space(10.0);
                 }
 
-                // Search Bar
+                // Search Bar + Sort selector
                 egui::Frame::none()
                     .fill(BG_SURFACE)
                     .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
@@ -1447,11 +1579,28 @@ impl eframe::App for RustIdmApp {
                                 egui::TextEdit::singleline(&mut self.search_query)
                                     .hint_text(tr(lang, "search_hint"))
                                     .frame(false)
-                                    .desired_width(ui.available_width() - 28.0),
+                                    .desired_width((ui.available_width() - 150.0).max(120.0)),
                             );
                             if !self.search_query.is_empty() && ui.button("✕").clicked() {
                                 self.search_query.clear();
                             }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    egui::ComboBox::from_id_salt("sort_by")
+                                        .width(105.0)
+                                        .selected_text(self.sort_by.label())
+                                        .show_ui(ui, |ui| {
+                                            for &s in SortBy::ALL {
+                                                ui.selectable_value(
+                                                    &mut self.sort_by,
+                                                    s,
+                                                    s.label(),
+                                                );
+                                            }
+                                        });
+                                },
+                            );
                         });
                     });
                 ui.add_space(12.0);

@@ -93,6 +93,8 @@ pub struct DownloadManager {
     pub shutdown_when_done: Arc<AtomicBool>,
     pub auto_categorize: Arc<AtomicBool>,
     pub auto_subtitles: Arc<AtomicBool>,
+    pub auto_extract_zip: Arc<AtomicBool>,
+    pub embed_metadata: Arc<AtomicBool>,
     pub max_concurrent: Arc<AtomicUsize>,
     rate_limiter: Arc<RateLimiter>,
 }
@@ -146,6 +148,8 @@ impl DownloadManager {
             shutdown_when_done: Arc::new(AtomicBool::new(false)),
             auto_categorize: Arc::new(AtomicBool::new(false)),
             auto_subtitles: Arc::new(AtomicBool::new(false)),
+            auto_extract_zip: Arc::new(AtomicBool::new(false)),
+            embed_metadata: Arc::new(AtomicBool::new(false)),
             max_concurrent: Arc::new(AtomicUsize::new(0)),
             rate_limiter,
         }
@@ -716,6 +720,9 @@ impl DownloadManager {
                             "ar,en,fr",
                         ]);
                     }
+                    if mgr_c.embed_metadata.load(Ordering::Relaxed) {
+                        cmd.args(["--embed-thumbnail", "--embed-metadata", "--embed-chapters"]);
+                    }
                     cmd.args(format.ytdlp_args());
                     let tmpl = dir_c.join("%(title)s.%(ext)s");
                     cmd.args(["-o", &tmpl.to_string_lossy(), &url_c]);
@@ -1068,6 +1075,34 @@ impl DownloadManager {
         });
     }
 
+    /// Imports previously exported JSON downloads into the current list (skips duplicate IDs).
+    pub fn import_downloads_json(&self, json_str: String) -> usize {
+        let parsed: Vec<DownloadItem> = match serde_json::from_str(&json_str) {
+            Ok(v) => v,
+            Err(_) => return 0,
+        };
+        let count = parsed.len();
+        let mgr = self.clone();
+        self.runtime.spawn(async move {
+            {
+                let mut guard = mgr.items.write().await;
+                for mut item in parsed {
+                    if !guard.iter().any(|existing| existing.id == item.id) {
+                        if matches!(
+                            item.status,
+                            DownloadStatus::Downloading | DownloadStatus::Queued
+                        ) {
+                            item.status = DownloadStatus::Paused;
+                        }
+                        guard.push(item);
+                    }
+                }
+            }
+            mgr.save_state().await;
+        });
+        count
+    }
+
     pub fn remove_download(&self, id: &str, delete_file: bool) {
         let id = id.to_string();
         let mgr = self.clone();
@@ -1389,6 +1424,15 @@ impl DownloadManager {
                 if self.notifications_enabled.load(Ordering::Relaxed) {
                     notify::send_notification("Download Completed", &name);
                 }
+                if self.auto_extract_zip.load(Ordering::Relaxed)
+                    && final_path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+                {
+                    let zip_copy = final_path.clone();
+                    tokio::task::spawn_blocking(move || auto_extract_zip_file(&zip_copy));
+                }
             }
             self.maybe_shutdown_when_done().await;
         }
@@ -1609,6 +1653,42 @@ pub fn parse_ytdlp_progress(line: &str) -> Option<(f32, Option<u64>, Option<f64>
         });
 
     Some((pct, total_opt, speed_opt, eta_opt))
+}
+
+fn auto_extract_zip_file(zip_path: &Path) {
+    let stem = zip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("extracted");
+    let dest = zip_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(stem);
+    let _ = std::fs::create_dir_all(&dest);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let cmd = format!(
+            "Expand-Archive -Force -Path '{}' -DestinationPath '{}'",
+            zip_path.to_string_lossy().replace('\'', "''"),
+            dest.to_string_lossy().replace('\'', "''")
+        );
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("unzip")
+            .args(["-o"])
+            .arg(zip_path)
+            .arg("-d")
+            .arg(&dest)
+            .output();
+    }
 }
 
 fn write_all_at(file: &File, mut buf: &[u8], mut offset: u64) -> Result<()> {

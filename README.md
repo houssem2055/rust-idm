@@ -4,7 +4,7 @@
 
 <br />
 
-<a href="https://github.com/houssem2055/rust-idm/releases"><img src="assets/badges/release.svg" alt="Release v0.17.0" height="28" /></a>
+<a href="https://github.com/houssem2055/rust-idm/releases"><img src="assets/badges/release.svg" alt="Release v0.21.0" height="28" /></a>
 <a href="https://github.com/houssem2055/rust-idm/actions"><img src="assets/badges/ci.svg" alt="CI Build Win Mac Linux" height="28" /></a>
 <a href="LICENSE"><img src="assets/badges/license.svg" alt="License MIT" height="28" /></a>
 <a href="https://www.rust-lang.org/"><img src="assets/badges/rust.svg" alt="Rust 1.101+" height="28" /></a>
@@ -12,73 +12,72 @@
 <br />
 
 **A blazing-fast, open-source IDM alternative built in pure Rust.**  
-Multi-segment HTTP/HTTPS acceleration • Native BitTorrent (`magnet:` & `.torrent`) • Browser auto-capture • Mobile PWA remote • CLI & MCP server.
+Multi-segment HTTP/HTTPS (16x) • Native BitTorrent (`magnet:` & `.torrent`) • FTP/FTPS • **1,756+ video/audio sites** (`yt-dlp` 16x fragments) • Browser auto-capture • Mobile PWA remote (live SSE + offline QR) • CLI & MCP server.
 
 <br />
 
 [Download Latest Release](https://github.com/houssem2055/rust-idm/releases) •
 [Features](#-features) •
-[Comparison](#-comparison) •
-[Architecture](#-architecture) •
-[Browser Extension](#-browser-extension-v112) •
-[Mobile PWA](#-mobile-pwa-remote) •
+[Benchmarks](#-benchmarks-release-on-windows-x64) •
+[Live Tests](#-verified-live-tests) •
+[Figma Design](#-uiux-redesign-figma) •
+[Test Report](TEST_REPORT.md) •
+[Conversation Context](CONVERSATION_CONTEXT.md) •
 [CLI & MCP](#-cli--mcp-server)
 
 </div>
 
 ---
 
-## ✨ Features
+## ✨ Features (`v0.21.0`)
 
 | Category | What's Included |
 | :--- | :--- |
-| **Multi-Segment HTTP Engine** | Splits downloads into up to **16 parallel connections** via HTTP `Range` requests with automatic fallback, per-segment progress bars, smoothed speed, ETA, and global speed limiter (`512 KB/s` → `Unlimited`). |
-| **Smart Link Resolvers** | Automatic direct-link conversion for **Google Drive**, **Dropbox**, **OneDrive**, **MediaFire**, and **GitHub** blob links (`src/resolvers.rs`). |
-| **35+ Video/Audio Sites & MEGA** | Supports **MEGA (`mega.nz`)** (via `mega-get` / `megadl`) and **35+ platforms** with automatic subdomain matching: **YouTube, TikTok, Instagram, X/Twitter, Vimeo, Facebook, Twitch, Kick, Rumble, Odysee, Bilibili, Reddit, Pinterest, Threads, SoundCloud, Bandcamp, Mixcloud, Audiomack**, and more (via `yt-dlp`). |
-| **18 Formats (12K → 144p) + Exact Sizes** | Choose **Best**, **MP4 (`12K / 8K / 4K / 2K / 1080p / 720p / 480p / 360p / 240p / 144p`)**, **MKV**, **WebM**, or audio-only (**MP3, M4A, FLAC, WAV, OPUS**). Click **`Sizes`** to fetch exact server-reported sizes (`yt-dlp -J`). |
-| **Full Auto Self-Update** | Checks **GitHub Releases** automatically on startup, notifies you, and provides **`🚀 Auto-Update Now`** to download, extract, replace, and restart automatically (`src/updater.rs`). |
-| **20 World Languages + RTL** | Built-in `EN, AR, FR, ES, DE, PT, TR, RU, ZH, HI, BN, UR, FA, ID, JA, KO, IT, NL, PL, VI` with automatic Unicode font fallback and **RTL** layout for Arabic, Urdu & Persian (`src/i18n.rs`). |
-| **Native BitTorrent (`librqbit`)** | Lazy-loaded pure-Rust BitTorrent engine supporting **`magnet:?` links**, local **`.torrent` files**, and remote `.torrent` URLs with live **peers, ↓/↑ speeds, info hash, pause/resume**, and disk delete. |
-| **Browser Auto-Capture (`v1.1.2 / v1.1.3`)** | Submitted to **Microsoft Edge Add-ons** (`gfeeojlehkiajmhaipjdbndhlkfknafe`, auto-registered in MSI), **Firefox AMO** (`rustidm-pro@houssem2055.github.io`), and **Opera Add-ons** (`hiboddjmocppanomajpbacgidgfcjlfp`). |
-| **Android App + Mobile PWA** | Built-in Wi-Fi **Mobile PWA** (20 languages + RTL) plus a native **Android App (`RustIDM-Pro-Android.apk`)** with **Share Sheet** support and Play Store AAB signing workflow. |
-| **IDM-Style UX & Bulk Control** | **Multi-Select** (`Checkbox`, `Ctrl+Click`, `☑ All / ☐ None`), **Keyboard Shortcuts** (`Ctrl+N`, `Ctrl+A`, `Delete`, `Space`), **SortBy** dropdown, **Auto-Extract `.zip`**, **Embed Video Thumb/Meta**, **Import/Export JSON & CSV**, **Rollback Update** (`.bak`), **Proxy** (HTTP/HTTPS + `yt-dlp` SOCKS5), **`cookies.txt`**, **Night Schedule**, **Offline QR Code** for Mobile PWA, **Confirm Before Download** modal, **Desktop Toast Notifications**, Clipboard Monitor, and **`rustidm://`** protocol handler. |
-| **Deep Sleep & Efficiency** | **Single-Instance guard**, zero-repaint idle state, and Windows working-set trim drop background usage from `102% CPU` down to **`~1.2%` of 1 core & `~19 MB` RAM**. |
-| **Automation Ready** | Ships with **`rust-idm-cli`** for terminal/scripting and **`rust-idm-mcp`** (JSON-RPC 2.0 over stdio) for AI agents. |
-| **Cross-Platform** | Automated CI builds & native installers for **Windows x64/ARM64 (`.msi`)**, **macOS Apple Silicon & Intel (`.dmg`)**, **Linux (`.deb`, `.AppImage`, `.tar.gz`)**, and **Android (`.apk`)**. |
+| **Multi-Segment HTTP Engine** | Up to **16 parallel connections** via HTTP `Range` requests with automatic fallback, per-segment progress bars, smoothed speed, ETA, and global speed limiter (`512 KB/s` → `Unlimited`). |
+| **Turbo Video/Audio (`yt-dlp`)** | Supports **40 registered video/social domains** & **`1,756` live `yt-dlp` extractors** (YouTube, TikTok, Instagram, X/Twitter, Vimeo, Facebook, Twitch, Dailymotion, Kick, Rumble, Odysee, Bilibili, Reddit, Pinterest, SoundCloud, Bandcamp, etc.) with **`--concurrent-fragments 16`**, **`--http-chunk-size 10M`**, `--windows-filenames`, auto `deno` JS runtime, auto `ffmpeg` merging, subtitles (`.srt`), thumbnail/metadata embedding, and `cookies.txt`. |
+| **Smart WinGet Auto-Discovery** | Automatically locates `yt-dlp`, `ffmpeg`, `deno`, and `curl` next to the app, on `PATH`, and inside Windows **WinGet** directories (`src/resolvers.rs::find_tool_path`). |
+| **18 Formats (12K → 144p) + Exact Sizes** | Choose **Best**, **MP4 (`12K` → `144p`)**, **MKV**, **WebM**, or audio-only (**MP3, M4A, FLAC, WAV, OPUS**) with 5 quick 2-line quality cards showing live fetched sizes (`yt-dlp -J`). |
+| **FTP / FTPS & Cloud Resolvers** | Native `ftp://` and `ftps://` downloads via `curl` (resume + proxy), plus automatic direct-link rewriting for **Google Drive, Dropbox, OneDrive, MediaFire, GitHub Blob**, **MEGA**, and **HLS (`.m3u8`) / DASH (`.mpd`)**. |
+| **Native BitTorrent (`librqbit`)** | Pure-Rust lazy-loaded BitTorrent engine for **`magnet:?` links**, local & remote **`.torrent` files** with live peers/↓/↑ speeds, info hash, pause/resume, and **selective file picker (`📂 Files`)**. |
+| **20 World Languages + Arabic BiDi/RTL** | Built-in `EN, AR, FR, ES, DE, PT, TR, RU, ZH, HI, BN, UR, FA, ID, JA, KO, IT, NL, PL, VI` (**580 verified translations = 20 × 29 keys**), pure-Rust **Arabic/Urdu/Persian glyph shaping & BiDi reordering** (`arabic_reshaper` + `unicode-bidi`), and **lazy-loaded heavy CJK/Indic fonts** (saving `126 MB` RAM!). |
+| **Figma v2 Desktop UI (`egui`)** | Clean uncluttered sidebar, **4 wide KPI summary cards**, slim `6px` progress bars on active items, inline `Open`/`Folder`/`Pause`/`Delete` buttons, **dedicated `Settings` modal with sliding toggle switches**, **Compact Table View**, right-click context menus, **UI Scale (`90%–125%`)**, floating `Toast` alerts, **`F1` Shortcuts**, **`Ctrl+F` Search**, and cached **`System Status`** (zero CMD flashing!). |
+| **Automation & Productivity** | **Keyboard shortcuts** (`Ctrl+N`, `Ctrl+F`, `Ctrl+A`, `Space`, `Delete`, `F1`), `SortBy`, **Batch URLs** (`.txt` import), **Refresh Expired Link**, **Auto-Sort Folders**, **Auto-Extract `.zip`**, **Import/Export JSON & CSV**, **Night Schedule** (`start_scheduler_loop`), **Proxy** (`HTTP/HTTPS/SOCKS5`), **Max Queue**, **Shutdown When Done**, **SHA-256 & Defender Scan**. |
+| **Auto Self-Updater + Rollback** | Checks GitHub Releases automatically, downloads platform `.zip`, backs up current exe to `.bak`, replaces & restarts — plus **`↩ Rollback Update`** button (`src/updater.rs`). |
+| **Browser Extension (`v1.2.0`)** | Submitted to **Microsoft Edge Add-ons** (`gfeeojlehkiajmhaipjdbndhlkfknafe`), **Firefox AMO** (`rustidm-pro@houssem2055.github.io`), and **Opera Add-ons** (`hiboddjmocppanomajpbacgidgfcjlfp`). |
+| **Mobile PWA + Android APK** | Built-in Wi-Fi **Mobile PWA** with **live SSE push sync (`GET /events`)**, optional **LAN PIN**, **offline QR code modal (`qrcode 0.14`)**, and native **Android APK (`RustIDM-Pro-Android.apk`)** with Share Sheet. |
+| **CLI & MCP Server** | Ships **`rust-idm-cli.exe`** (`6.66 MB`) and **`rust-idm-mcp.exe`** (`6.7 MB`, JSON-RPC 2.0 over stdio with 6 tools). |
 
 ---
 
-## 📊 Comparison
+## 📊 Benchmarks (`release` on Windows x64)
 
-| Feature | **RustIDM Pro** | IDM (Classic) | Free Download Manager | aria2 (CLI) |
-| :--- | :---: | :---: | :---: | :---: |
-| **Open Source (MIT)** | ✅ | ❌ | ❌ | ✅ |
-| **Price** | **Free Forever** | \$24.95+ | Free | Free |
-| **Multi-Segment HTTP (16x)** | ✅ | ✅ | ✅ | ✅ |
-| **Built-in BitTorrent (`magnet:` / `.torrent`)** | ✅ | ❌ | ✅ | ✅ |
-| **Browser Auto-Capture Extension** | ✅ | ✅ | ✅ | ⚠️ 3rd-party |
-| **Mobile PWA Remote (Wi-Fi)** | ✅ | ❌ | ❌ | ⚠️ 3rd-party |
-| **Confirm Before Download Dialog** | ✅ | ✅ | ✅ | ❌ |
-| **Multi-Select Bulk Actions** | ✅ | ✅ | ✅ | ❌ |
-| **Native Desktop Notifications** | ✅ | ✅ | ✅ | ❌ |
-| **Windows x64 + ARM64** | ✅ | ⚠️ x64 | ⚠️ x64 | ✅ |
-| **macOS Apple Silicon & Intel** | ✅ | ❌ | ✅ | ✅ |
-| **Built-in MCP Server for AI Agents** | ✅ | ❌ | ❌ | ❌ |
-| **Memory-Safe Rust Engine** | ✅ | ❌ C++ | ❌ C++ | ❌ C++ |
+| Metric | Before Deep Sleep | `v0.16.0` (eager CJK fonts) | **`v0.16.1+` / `v0.21.0`** |
+| :--- | :---: | :---: | :---: |
+| **Binary Size (`rust-idm.exe`)** | `9.8 MB` | `10.1 MB` | **`10.1 MB`** |
+| **Background CPU (`Deep Sleep`)** | `102%` (OpenGL spin) | `1.04%` | **`~1.0%` of 1 core** |
+| **Background RAM (`Deep Sleep`)** | `90 MB` | `18.8 MB` | **`18.8 MB`** |
+| **GUI Idle RAM (Working Set)** | `90.7 MB` | `221.1 MB` | **`95.0 MB` (`-126.1 MB` saved!)** |
+| **GUI Idle Private Memory** | `90.5 MB` | `220.0 MB` | **`93.9 MB`** |
+| **GUI Idle CPU (1 core)** | — | `0%` | **`0%–0.52%`** |
 
 ---
 
-## 🚀 Background Resource Benchmark (Deep Sleep)
+## ✅ Verified Live Tests
 
-Measured on Windows (`rust-idm.exe` — **`9.8 MB`** release binary, **`17` threads**):
+See the complete audit in [**TEST_REPORT.md**](TEST_REPORT.md) and full handover context in [**CONVERSATION_CONTEXT.md**](CONVERSATION_CONTEXT.md).
 
-| Metric | Before Fix | After **Deep Sleep** | After **v0.3.2 Tuning** | Improvement |
-| :--- | :---: | :---: | :---: | :---: |
-| **Background CPU (1 core)** | `102%` (OpenGL spin) | `1.17%` | **`0.62%–0.94%`** (`<0.1%` total) | **~110–164× lower** |
-| **Background RAM (Working Set)** | `90 MB` | `18.8 MB` | **`18.8–21.8 MB`** | **~4.5× lower** |
-| **GUI Idle CPU (1 core)** | — | `1.04%` | **`0%`** | **Zero idle spin** |
-| **GUI Private Memory (GPU/GL)** | — | `98.2 MB` | **`90.5 MB`** | **`-7.7 MB` saved** |
-| **Torrent Engine RAM** | — | — | **`0 MB` until used** | Lazy init |
+- **`cargo test --all-targets`:** **26 / 26 unit tests PASS** + **1 / 1 end-to-end integration test PASS**.
+- **Real HTTP 1 MB (8 threads via `rust-idm-cli.exe`):** `1,048,576 bytes` in `4.38 s` (`SHA256` verified).
+- **Real YouTube (`Me at the zoo`, `jNQXAC9IVRw`):** `475,990 bytes` `.mp4` merged via `ffmpeg` in `10.61–11.28 s` (peak **`23.51 MiB/s`** audio / **`12.15 MiB/s`** video).
+- **Real FTP (`curl.exe`):** `ftp://test.rebex.net/readme.txt` (`379 bytes`).
+- **Real GitHub Blob, Auto-Extract `.zip`, Live SSE `/events`, and MCP JSON-RPC `tools/list` (6 tools):** All **PASS**.
+
+---
+
+## 🎨 UI/UX Redesign (Figma)
+
+Full 9-screen multi-device design system (**Desktop + Tablet + Phone**):  
+**[Open Figma File — RustIDM Pro UI/UX Redesign v2](https://www.figma.com/design/PKlKIGHWFPGrD5WB4w9qBS)**
 
 ---
 
@@ -92,7 +91,7 @@ Measured on Windows (`rust-idm.exe` — **`9.8 MB`** release binary, **`17` thre
 
 ## ⬇️ Download & Installation
 
-Grab the latest pre-built package for your platform from [**GitHub Releases**](https://github.com/houssem2055/rust-idm/releases):
+Grab pre-built packages from [**GitHub Releases**](https://github.com/houssem2055/rust-idm/releases) (**6 / 6 platforms green on CI**):
 
 | Platform | Installer / Package | Portable Archive |
 | :--- | :--- | :--- |
@@ -103,55 +102,21 @@ Grab the latest pre-built package for your platform from [**GitHub Releases**](h
 | **Linux (Ubuntu / Debian / Mint / Kali)** | `rust-idm-linux-x64.deb` | `rust-idm-linux-x64.zip` |
 | **Linux (Universal — All Distros)** | `rust-idm-linux-x64.AppImage` | `rust-idm-linux-x64.tar.gz` |
 | **Android App (7.0+)** | `RustIDM-Pro-Android.apk` | — |
-| **Browser Extension (Chrome/Edge/Opera)** | `browser-extension-rustidm-pro-v1.1.2.zip` | Manifest V3 |
-| **Browser Extension (Firefox AMO)** | `browser-extension-rustidm-pro-firefox-v1.1.3.zip` | Gecko MV3 |
-
-> **Tip:** Every desktop release archive includes `rust-idm`, `rust-idm-cli`, `rust-idm-mcp`, and the `browser-extension/` folder.
-
----
-
-## 🧩 Browser Extension (`v1.1.2`)
-
-1. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`).
-2. Enable **Developer mode** (top right).
-3. Click **Load unpacked** and select the **`browser-extension/`** folder (not `icons/`).
-4. Pin **RustIDM Pro** to the toolbar and verify the popup shows `● Connected to RustIDM (Active)`.
-
-**What it handles automatically:**
-- Captures downloads via `onDeterminingFilename` (resolves redirects & real filenames).
-- Pauses the browser download **before** handoff so small files never finish early or get lost.
-- Ignores old completed/cancelled history entries (`state === "in_progress"` + `< 60s` check).
-- Right-click any **HTTP**, **HTTPS**, **`magnet:`**, or **`.torrent`** link → **Download with RustIDM Pro**.
-
----
-
-## 📱 Mobile PWA Remote
-
-1. Open **RustIDM Pro** on your PC and click **`📱 Copy Phone URL`** in the sidebar (e.g. `http://192.168.1.6:45678`).
-2. Open that URL on your phone (connected to the **same Wi-Fi**).
-3. Install it like a native app:
-   - **Android (Chrome):** Menu `⋮` → **Install app / Add to Home screen**.
-   - **iPhone (Safari):** Share → **Add to Home Screen**.
+| **Browser Extension (Chrome/Edge/Opera)** | `browser-extension-rustidm-pro-v1.2.0.zip` | Manifest V3 |
+| **Browser Extension (Firefox AMO)** | `browser-extension-rustidm-pro-firefox-v1.2.0.zip` | Gecko MV3 |
 
 ---
 
 ## ⌨️ CLI & MCP Server
 
 ### Terminal CLI (`rust-idm-cli`)
-```bash
-# Add HTTP/HTTPS, magnet link, or .torrent file
-rust-idm-cli add "https://example.com/archive.zip" --threads 8
-rust-idm-cli add "magnet:?xt=urn:btih:..."
-
-# Wait for completion with live progress
-rust-idm-cli add "https://example.com/file.iso" --dir "./downloads" --wait
-
-# Manage downloads
+```powershell
+rust-idm-cli add <URL|MAGNET|.TORRENT> [--dir <DIR>] [--name <FILENAME>] [--threads <1-16>] [--wait]
 rust-idm-cli list
-rust-idm-cli status <ID_PREFIX>
-rust-idm-cli pause <ID_PREFIX>
-rust-idm-cli resume <ID_PREFIX>
-rust-idm-cli remove <ID_PREFIX> --delete-file
+rust-idm-cli status <ID>
+rust-idm-cli pause <ID>
+rust-idm-cli resume <ID>
+rust-idm-cli remove <ID> [--delete-file]
 ```
 
 ### MCP Server (`rust-idm-mcp`)
@@ -159,8 +124,7 @@ rust-idm-cli remove <ID_PREFIX> --delete-file
 {
   "mcpServers": {
     "rust-idm": {
-      "command": "C:\\Program Files\\RustIDM Pro\\rust-idm-mcp.exe",
-      "args": []
+      "command": "C:\\Users\\djall\\.gemini\\antigravity\\scratch\\rust-idm\\target\\release\\rust-idm-mcp.exe"
     }
   }
 }
@@ -171,33 +135,17 @@ rust-idm-cli remove <ID_PREFIX> --delete-file
 
 ## 🛠 Building from Source
 
-```bash
-# Run unit & end-to-end integration tests
-cargo test
+> **Windows GNU note:** If WinLibs (`C:\Program Files\...`) appears ahead of `C:\mingw64\bin` in `PATH`, prepend `C:\mingw64\bin` first.
 
-# Build optimized release binaries
+```powershell
+$env:PATH = "C:\mingw64\bin;$env:PATH"
+cargo test --all-targets
 cargo build --release --bins
-
-# Windows MSI Installer (requires WiX Toolset v4+)
-cd installer
-wix build Package.wxs -o ../target/release/RustIDM-Pro-0.2.0-x64.msi
 ```
 
 ---
-
-## 🤝 Contributing
-
-Contributions, bug reports, and feature requests are welcome!  
-Check out [CONTRIBUTING.md](CONTRIBUTING.md) and open an issue or pull request.
 
 ## 📄 Privacy & License
 
 - **Privacy Policy:** [PRIVACY_POLICY.md](PRIVACY_POLICY.md) — zero personal data collection, local-only communication.
 - **License:** Distributed under the **[MIT License](LICENSE)** — free for personal and commercial use.
-
-<div align="center">
-  <br />
-  <img src="assets/logo.svg" alt="RustIDM Pro" width="44" />
-  <br />
-  <sub>If RustIDM Pro saves you time, consider giving it a ⭐ on GitHub!</sub>
-</div>

@@ -939,7 +939,7 @@ impl eframe::App for RustIdmApp {
                 if ui
                     .add_sized(
                         [ui.available_width(), 30.0],
-                        egui::Button::new("System Status").rounding(8.0),
+                        egui::Button::new(tr(lang, "system_status")).rounding(8.0),
                     )
                     .on_hover_text("Check yt-dlp, ffmpeg, curl, deno & LAN status")
                     .clicked()
@@ -951,7 +951,7 @@ impl eframe::App for RustIdmApp {
                     .add_sized(
                         [ui.available_width(), 32.0],
                         egui::Button::new(
-                            egui::RichText::new("⚙ Settings")
+                            egui::RichText::new(format!("⚙ {}", tr(lang, "settings")))
                                 .strong()
                                 .color(ACCENT_CYAN),
                         )
@@ -1776,16 +1776,12 @@ impl eframe::App for RustIdmApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for (lbl, val, col) in [
-                        ("TOTAL SPEED", format_speed(total_bps), ACCENT_CYAN),
+                        (tr(lang, "kpi_speed"), format_speed(total_bps), ACCENT_CYAN),
+                        (tr(lang, "cat_active"), active_n.to_string(), ACCENT_PRIMARY),
+                        (tr(lang, "cat_completed"), done_n.to_string(), STATUS_SUCCESS),
                         (
-                            "ACTIVE",
-                            format!("{active_n} downloads"),
-                            ACCENT_PRIMARY,
-                        ),
-                        ("COMPLETED", format!("{done_n} files"), STATUS_SUCCESS),
-                        (
-                            "FAILED",
-                            format!("{err_n} errors"),
+                            tr(lang, "cat_errors"),
+                            err_n.to_string(),
                             if err_n > 0 { STATUS_ERROR } else { TEXT_SECONDARY },
                         ),
                     ] {
@@ -1901,7 +1897,7 @@ impl eframe::App for RustIdmApp {
                                             self.clipboard_banner_url = None;
                                         }
                                         let dl_btn = egui::Button::new(
-                                            egui::RichText::new("Download Now").color(egui::Color32::WHITE),
+                                            egui::RichText::new(tr(lang, "start_dl")).color(egui::Color32::WHITE),
                                         )
                                         .fill(ACCENT_PRIMARY);
                                         if ui.add(dl_btn).clicked() {
@@ -2100,20 +2096,20 @@ impl eframe::App for RustIdmApp {
                                 }
                             }
                             row_resp.context_menu(|ui| {
-                                if ui.button("Open File").clicked() {
+                                if ui.button(tr(lang, "open_file")).clicked() {
                                     open_file(&item.save_dir.join(&item.filename));
                                     ui.close_menu();
                                 }
-                                if ui.button("Open Folder").clicked() {
+                                if ui.button(tr(lang, "folder")).clicked() {
                                     open_folder(&item.save_dir);
                                     ui.close_menu();
                                 }
                                 if item.status == DownloadStatus::Downloading {
-                                    if ui.button("Pause").clicked() {
+                                    if ui.button(tr(lang, "pause")).clicked() {
                                         self.manager.pause_download(&item.id);
                                         ui.close_menu();
                                     }
-                                } else if ui.button("Resume").clicked() {
+                                } else if ui.button(tr(lang, "resume")).clicked() {
                                     self.manager.start_download(item.id.clone());
                                     ui.close_menu();
                                 }
@@ -2122,7 +2118,7 @@ impl eframe::App for RustIdmApp {
                                     self.refresh_link_url = item.url.clone();
                                     ui.close_menu();
                                 }
-                                if ui.button("Delete").clicked() {
+                                if ui.button(tr(lang, "delete")).clicked() {
                                     self.confirm_delete_id = Some(item.id.clone());
                                     self.confirm_delete_bulk.clear();
                                     self.delete_disk_file = false;
@@ -2144,21 +2140,48 @@ impl eframe::App for RustIdmApp {
                                 .rounding(10.0)
                                 .inner_margin(egui::Margin::symmetric(16.0, 12.0))
                                 .show(ui, |ui| {
-                                    // RowTop: Checkbox + Extension Badge + Filename + Status
-                                    ui.horizontal(|ui| {
-                                        let mut checked = is_selected;
-                                        if ui.checkbox(&mut checked, "").changed() {
-                                            if checked {
-                                                self.selected_ids.insert(item.id.clone());
-                                                self.selected_id = Some(item.id.clone());
-                                            } else {
-                                                self.selected_ids.remove(&item.id);
-                                                if self.selected_id.as_deref() == Some(&item.id) {
-                                                    self.selected_id =
-                                                        self.selected_ids.iter().next().cloned();
-                                                }
-                                            }
+                                    let prog = item.progress();
+                                    let dl = format_bytes(item.downloaded_bytes());
+                                    let tot = item
+                                        .total_size
+                                        .map(format_bytes)
+                                        .unwrap_or_else(|| "Unknown".to_string());
+                                    let subtitle = if item.status == DownloadStatus::Completed {
+                                        if item.is_torrent() {
+                                            format!("{tot}  ·  Finished  ·  Torrent")
+                                        } else {
+                                            format!("{tot}  ·  Finished  ·  {} threads", item.segments.len())
                                         }
+                                    } else if item.status == DownloadStatus::Downloading {
+                                        if item.is_torrent() {
+                                            format!(
+                                                "{dl} / {tot} ({:.0}%)  ·  {} peers  ·  ↓ {}  ↑ {}",
+                                                prog * 100.0,
+                                                item.peers,
+                                                format_speed(item.speed_bps),
+                                                format_speed(item.upload_speed_bps)
+                                            )
+                                        } else {
+                                            format!(
+                                                "{dl} / {tot} ({:.0}%)  ·  {}  ·  {} threads  ·  ETA {}",
+                                                prog * 100.0,
+                                                format_speed(item.speed_bps),
+                                                item.segments.len(),
+                                                format_eta(item.eta_seconds)
+                                            )
+                                        }
+                                    } else {
+                                        format!("{dl} / {tot} ({:.0}%)", prog * 100.0)
+                                    };
+                                    let sub_color = match item.status {
+                                        DownloadStatus::Downloading if item.is_torrent() => ACCENT_TORRENT,
+                                        DownloadStatus::Downloading => ACCENT_CYAN,
+                                        DownloadStatus::Error(_) => STATUS_ERROR,
+                                        _ => TEXT_SECONDARY,
+                                    };
+
+                                    // Figma v2 Card Row: [Badge]  Title + Subtitle   [Status] [Actions]
+                                    ui.horizontal(|ui| {
                                         let (ext, badge_color) = if item.is_torrent() {
                                             ("TORR".to_string(), ACCENT_TORRENT)
                                         } else {
@@ -2167,7 +2190,7 @@ impl eframe::App for RustIdmApp {
                                         egui::Frame::none()
                                             .fill(badge_color)
                                             .rounding(6.0)
-                                            .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                                            .inner_margin(egui::Margin::symmetric(8.0, 3.0))
                                             .show(ui, |ui| {
                                                 ui.label(
                                                     egui::RichText::new(ext)
@@ -2176,17 +2199,20 @@ impl eframe::App for RustIdmApp {
                                                         .color(egui::Color32::WHITE),
                                                 );
                                             });
-                                        ui.add_space(4.0);
-                                        ui.label(
-                                            egui::RichText::new(&item.filename)
-                                                .size(14.0)
-                                                .strong()
-                                                .color(TEXT_PRIMARY),
-                                        );
-                                        ui.add_space(8.0);
-                                        if item.status != DownloadStatus::Completed {
-                                            status_label(ui, &item.status, item.segments.len(), item.is_torrent(), item.peers);
-                                        }
+                                        ui.add_space(6.0);
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(&item.filename)
+                                                    .size(14.0)
+                                                    .strong()
+                                                    .color(TEXT_PRIMARY),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(subtitle)
+                                                    .size(11.5)
+                                                    .color(sub_color),
+                                            );
+                                        });
                                         // Right-aligned inline action buttons (Figma v2 Design)
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
@@ -2207,7 +2233,7 @@ impl eframe::App for RustIdmApp {
                                                 }
                                                 if ui
                                                     .add(
-                                                        egui::Button::new("Folder")
+                                                        egui::Button::new(tr(lang, "folder"))
                                                             .fill(BG_SURFACE)
                                                             .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
                                                             .rounding(7.0),
@@ -2220,7 +2246,7 @@ impl eframe::App for RustIdmApp {
                                                 if item.status == DownloadStatus::Completed {
                                                     if ui
                                                         .add(
-                                                            egui::Button::new("↗ Open")
+                                                            egui::Button::new(format!("↗ {}", tr(lang, "open_file")))
                                                                 .fill(BG_SURFACE)
                                                                 .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
                                                                 .rounding(7.0),
@@ -2236,7 +2262,7 @@ impl eframe::App for RustIdmApp {
                                                         .inner_margin(egui::Margin::symmetric(8.0, 3.0))
                                                         .show(ui, |ui| {
                                                             ui.label(
-                                                                egui::RichText::new("Completed")
+                                                                egui::RichText::new(tr(lang, "cat_completed"))
                                                                     .size(10.5)
                                                                     .strong()
                                                                     .color(STATUS_SUCCESS),
@@ -2271,7 +2297,6 @@ impl eframe::App for RustIdmApp {
                                         );
                                     });
 
-                                    let prog = item.progress();
                                     // Slim 6px progress bar ONLY on incomplete downloads (Figma v2 Design)
                                     if item.status != DownloadStatus::Completed {
                                         ui.add_space(8.0);
@@ -2287,60 +2312,6 @@ impl eframe::App for RustIdmApp {
                                                 .fill(bar_color),
                                         );
                                     }
-
-                                    ui.add_space(6.0);
-
-                                    // RowMeta: Size + Percentage + Speed + ETA
-                                    ui.horizontal(|ui| {
-                                        let dl = format_bytes(item.downloaded_bytes());
-                                        let tot = item
-                                            .total_size
-                                            .map(format_bytes)
-                                            .unwrap_or_else(|| "Unknown".to_string());
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "{dl} / {tot} ({:.1}%)",
-                                                prog * 100.0
-                                            ))
-                                            .size(12.0)
-                                            .color(TEXT_SECONDARY),
-                                        );
-                                        ui.add_space(14.0);
-                                        if item.status == DownloadStatus::Downloading {
-                                            let meta_text = if item.is_torrent() {
-                                                format!(
-                                                    "↓ {}  ↑ {}  •  {} peers  •  ETA {}",
-                                                    format_speed(item.speed_bps),
-                                                    format_speed(item.upload_speed_bps),
-                                                    item.peers,
-                                                    format_eta(item.eta_seconds)
-                                                )
-                                            } else {
-                                                format!(
-                                                    "{}  •  ETA {}",
-                                                    format_speed(item.speed_bps),
-                                                    format_eta(item.eta_seconds)
-                                                )
-                                            };
-                                            ui.label(
-                                                egui::RichText::new(meta_text)
-                                                    .size(12.0)
-                                                    .strong()
-                                                    .color(if item.is_torrent() { ACCENT_TORRENT } else { ACCENT_CYAN }),
-                                            );
-                                        } else if item.status == DownloadStatus::Completed {
-                                            let done_text = if item.is_torrent() {
-                                                "Finished • Torrent".to_string()
-                                            } else {
-                                                format!("Finished • {} threads", item.segments.len())
-                                            };
-                                            ui.label(
-                                                egui::RichText::new(done_text)
-                                                    .size(12.0)
-                                                    .color(STATUS_SUCCESS),
-                                            );
-                                        }
-                                    });
                                 })
                                 .response;
 
@@ -2370,20 +2341,20 @@ impl eframe::App for RustIdmApp {
                                 open_file(&item.final_path());
                             }
                             click_resp.context_menu(|ui| {
-                                if ui.button("Open File").clicked() {
+                                if ui.button(tr(lang, "open_file")).clicked() {
                                     open_file(&item.final_path());
                                     ui.close_menu();
                                 }
-                                if ui.button("Open Folder").clicked() {
+                                if ui.button(tr(lang, "folder")).clicked() {
                                     open_folder(&item.save_dir);
                                     ui.close_menu();
                                 }
                                 if item.status == DownloadStatus::Downloading {
-                                    if ui.button("Pause").clicked() {
+                                    if ui.button(tr(lang, "pause")).clicked() {
                                         self.manager.pause_download(&item.id);
                                         ui.close_menu();
                                     }
-                                } else if ui.button("Resume").clicked() {
+                                } else if ui.button(tr(lang, "resume")).clicked() {
                                     self.manager.start_download(item.id.clone());
                                     ui.close_menu();
                                 }
@@ -2392,7 +2363,7 @@ impl eframe::App for RustIdmApp {
                                     self.refresh_link_url = item.url.clone();
                                     ui.close_menu();
                                 }
-                                if ui.button("Delete").clicked() {
+                                if ui.button(tr(lang, "delete")).clicked() {
                                     self.confirm_delete_id = Some(item.id.clone());
                                     self.confirm_delete_bulk.clear();
                                     self.delete_disk_file = false;
@@ -2442,7 +2413,7 @@ impl eframe::App for RustIdmApp {
                                 .hint_text("https://..., magnet:?..., ftp://..., youtube.com/...")
                                 .desired_width(355.0),
                         );
-                        if ui.button("Paste").on_hover_text("Paste URL from clipboard").clicked() {
+                        if ui.button(tr(lang, "paste")).on_hover_text("Paste URL from clipboard").clicked() {
                             if let Some(cb) = self.clipboard.as_mut() {
                                 if let Ok(txt) = cb.get_text() {
                                     self.new_url = txt.trim().to_string();
@@ -2488,7 +2459,12 @@ impl eframe::App for RustIdmApp {
 
                     if rust_idm::resolvers::is_video_url(&self.new_url) {
                         ui.add_space(10.0);
-                        ui.label(egui::RichText::new("Format & Quality").strong().size(12.0).color(TEXT_SECONDARY));
+                        ui.label(
+                            egui::RichText::new("Select Format & Quality (Exact Sizes)")
+                                .strong()
+                                .size(12.0)
+                                .color(TEXT_SECONDARY),
+                        );
                         ui.add_space(4.0);
                         let sizes_snap = self
                             .format_sizes
@@ -2497,29 +2473,52 @@ impl eframe::App for RustIdmApp {
                             .filter(|_| self.format_sizes_url == self.new_url.trim())
                             .map(|g| g.clone())
                             .unwrap_or_default();
+                        let card_gap = 8.0_f32;
+                        let card_w = ((ui.available_width() - card_gap * 4.0) / 5.0).max(80.0);
                         ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = card_gap;
                             for (lbl, preset) in [
-                                ("Best", MediaFormat::Best),
-                                ("4K", MediaFormat::Mp4_4k),
+                                ("4K MP4", MediaFormat::Mp4_4k),
                                 ("1080p", MediaFormat::Mp4_1080p),
                                 ("720p", MediaFormat::Mp4_720p),
                                 ("MP3", MediaFormat::Mp3Audio),
                                 ("FLAC", MediaFormat::FlacAudio),
                             ] {
                                 let active = self.new_media_format == preset;
-                                let btn = egui::Button::new(
-                                    egui::RichText::new(lbl)
-                                        .size(11.5)
-                                        .strong()
-                                        .color(if active { ACCENT_CYAN } else { TEXT_PRIMARY }),
-                                )
-                                .fill(if active { egui::Color32::from_rgb(27, 50, 94) } else { BG_CARD })
-                                .stroke(egui::Stroke::new(
-                                    if active { 1.2_f32 } else { 1.0_f32 },
-                                    if active { ACCENT_PRIMARY } else { BORDER_SUBTLE },
-                                ))
-                                .rounding(7.0);
-                                if ui.add_sized([78.0, 28.0], btn).clicked() {
+                                let sz_txt = sizes_snap
+                                    .get(&preset)
+                                    .copied()
+                                    .map(format_bytes)
+                                    .unwrap_or_else(|| "—".to_string());
+                                let fill = if active {
+                                    egui::Color32::from_rgb(27, 50, 94)
+                                } else {
+                                    BG_CARD
+                                };
+                                let stroke_col = if active { ACCENT_PRIMARY } else { BORDER_SUBTLE };
+                                let fr = egui::Frame::none()
+                                    .fill(fill)
+                                    .stroke(egui::Stroke::new(if active { 1.5_f32 } else { 1.0_f32 }, stroke_col))
+                                    .rounding(9.0)
+                                    .inner_margin(egui::Margin::symmetric(8.0, 9.0))
+                                    .show(ui, |ui| {
+                                        ui.set_width((card_w - 18.0).max(60.0));
+                                        ui.vertical_centered(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(lbl)
+                                                    .size(12.0)
+                                                    .strong()
+                                                    .color(if active { ACCENT_CYAN } else { TEXT_PRIMARY }),
+                                            );
+                                            ui.add_space(2.0);
+                                            ui.label(
+                                                egui::RichText::new(sz_txt)
+                                                    .size(10.5)
+                                                    .color(if active { egui::Color32::WHITE } else { TEXT_SECONDARY }),
+                                            );
+                                        });
+                                    });
+                                if fr.response.interact(egui::Sense::click()).clicked() {
                                     self.new_media_format = preset;
                                 }
                             }
@@ -2584,7 +2583,7 @@ impl eframe::App for RustIdmApp {
                     ui.add_space(8.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let start_btn = egui::Button::new(
-                            egui::RichText::new("Start Download")
+                            egui::RichText::new(tr(lang, "start_dl"))
                                 .strong()
                                 .color(egui::Color32::WHITE),
                         )
@@ -2619,7 +2618,7 @@ impl eframe::App for RustIdmApp {
                                 );
                             }
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr(lang, "cancel")).clicked() {
                             self.show_add_modal = false;
                             self.url_error = None;
                         }
@@ -2829,7 +2828,7 @@ impl eframe::App for RustIdmApp {
                                 }
                             }
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr(lang, "cancel")).clicked() {
                             self.show_batch_modal = false;
                         }
                     });
@@ -2864,7 +2863,7 @@ impl eframe::App for RustIdmApp {
                             }
                         });
                     ui.add_space(8.0);
-                    if ui.button("Close").clicked() {
+                    if ui.button(tr(lang, "cancel")).clicked() {
                         self.show_shortcuts_modal = false;
                     }
                 });
@@ -2926,7 +2925,7 @@ impl eframe::App for RustIdmApp {
                         if ui.button("Re-check").clicked() {
                             self.status_cache = None;
                         }
-                        if ui.button("Close").clicked() {
+                        if ui.button(tr(lang, "cancel")).clicked() {
                             self.show_status_modal = false;
                         }
                     });
@@ -2997,7 +2996,7 @@ impl eframe::App for RustIdmApp {
                             }
                         }
                         ui.add_space(8.0);
-                        if ui.button("Close").clicked() {
+                        if ui.button(tr(lang, "cancel")).clicked() {
                             self.show_qr_modal = false;
                         }
                     });
@@ -3081,7 +3080,7 @@ impl eframe::App for RustIdmApp {
                             apply_torrent_files = Some((tid.clone(), idxs));
                             close_torrent_files = true;
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr(lang, "cancel")).clicked() {
                             close_torrent_files = true;
                         }
                     });

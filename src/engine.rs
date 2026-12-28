@@ -1035,6 +1035,9 @@ impl DownloadManager {
                         "10",
                         "--fragment-retries",
                         "10",
+                        "--windows-filenames",
+                        "--trim-filenames",
+                        "120",
                     ]);
                     let ffmpeg_path = resolvers::find_tool_path("ffmpeg");
                     if ffmpeg_path.exists() {
@@ -1075,7 +1078,7 @@ impl DownloadManager {
                         }
                     }
                     cmd.args(format.ytdlp_args());
-                    let tmpl = dir_c.join("%(title)s.%(ext)s");
+                    let tmpl = dir_c.join("%(title).80s [%(id)s].%(ext)s");
                     cmd.args(["-o", &tmpl.to_string_lossy(), &url_c]);
                     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
                 } else if tool == "megadl" {

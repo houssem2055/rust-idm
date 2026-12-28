@@ -749,39 +749,19 @@ impl eframe::App for RustIdmApp {
                         }
                     }
 
-                    let delete_label = if multi_count > 1 {
-                        format!("🗑 {} ({multi_count})", tr(lang, "delete"))
-                    } else {
-                        format!("🗑 {}", tr(lang, "delete"))
-                    };
-                    if ui
-                        .add_enabled(
-                            has_sel,
-                            egui::Button::new(delete_label).min_size([80.0, 32.0].into()),
-                        )
-                        .clicked()
-                    {
-                        if multi_count > 1 {
+                    if multi_count > 1 {
+                        let delete_label = format!("Delete ({multi_count})");
+                        if ui
+                            .add_enabled(
+                                has_sel,
+                                egui::Button::new(delete_label).min_size([84.0, 32.0].into()),
+                            )
+                            .clicked()
+                        {
                             self.confirm_delete_bulk =
                                 selected_items.iter().map(|i| i.id.clone()).collect();
                             self.confirm_delete_id = None;
-                        } else if let Some(it) = selected_items.first() {
-                            self.confirm_delete_id = Some(it.id.clone());
-                            self.confirm_delete_bulk.clear();
-                        }
-                        self.delete_disk_file = false;
-                    }
-
-                    if ui
-                        .add_enabled(
-                            selected_item.is_some(),
-                            egui::Button::new(format!("📂 {}", tr(lang, "folder")))
-                                .min_size([80.0, 32.0].into()),
-                        )
-                        .clicked()
-                    {
-                        if let Some(it) = &selected_item {
-                            open_folder(&it.save_dir);
+                            self.delete_disk_file = false;
                         }
                     }
 
